@@ -26,8 +26,9 @@ RUN apt-get update \
 
 # The image runs as uid 1654 (app) and a freshly mounted volume is root-owned, so create and
 # chown the cache mount point before dropping privileges. Miss this and the app silently falls
-# back to the in-memory tier only.
-RUN mkdir -p /data && chown app:app /data
+# back to the in-memory tier only. 1654 is the aspnet image's APP_UID, written as a literal:
+# hadolint (DL3066) cannot resolve a variable to a numeric id, and the host cannot resolve a name.
+RUN mkdir -p /data && chown 1654:1654 /data
 VOLUME ["/data"]
 
 # Point the cache at the volume by default. The code default is a relative "cache.db", which
@@ -40,9 +41,11 @@ EXPOSE 8080
 
 # /health/live, not /health/ready: readiness reports GitHub reachability, and a container
 # health check must not restart a working process because an upstream is down.
+# Exec form: Docker treats any non-zero exit as a failed probe, so curl's own exit code is
+# enough and no shell is needed to normalise it.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD curl -fsS http://localhost:8080/health/live || exit 1
+  CMD ["curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/health/live"]
 
 COPY --from=build /app/publish .
-USER app
+USER 1654
 ENTRYPOINT ["dotnet", "GhPrApi.dll"]

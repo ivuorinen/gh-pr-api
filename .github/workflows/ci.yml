@@ -33,6 +33,12 @@ jobs:
           # later step and to anything that archives the workspace.
           persist-credentials: false
 
+      # The Dockerfile carries hadolint directives (DL3008); this step is what enforces them.
+      - name: Lint Dockerfile
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: Dockerfile
+
       # The build's code-style check does not look inside raw string literals, and nothing else
       # covers non-C# files; .editorconfig governs all of them.
       - name: Set up editorconfig-checker
