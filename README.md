@@ -101,6 +101,7 @@ Calls to the GitHub GraphQL API automatically retry transient failures (5xx, tim
   "generatedAt": "2026-07-06T15:00:00+00:00",
   "totalCount": 1,
   "truncated": false,
+  "degraded": false,
   "groups": [
     {
       "key": "easy-wins",

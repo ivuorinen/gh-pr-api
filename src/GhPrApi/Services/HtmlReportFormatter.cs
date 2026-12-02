@@ -147,7 +147,7 @@ public sealed class HtmlReportFormatter
     private static void AppendTable(StringBuilder builder, IReadOnlyList<PullRequestItem> pullRequests, string label)
     {
         // tabindex + role/aria-label, not a bare div: the only focusable content in a row is the
-        // PR link in column 2 of 7, so on a viewport narrow enough to trigger the overflow a
+        // PR link in column 1 of 7, so on a viewport narrow enough to trigger the overflow a
         // keyboard user could never scroll to Review, CI or Branch -- WCAG 2.2 SC 2.1.1. The
         // label distinguishes the several identical-looking tables on one page.
         builder.Append("<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"")
