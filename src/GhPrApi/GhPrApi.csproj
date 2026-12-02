@@ -17,7 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.11" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <!-- Microsoft.Data.Sqlite 10.0.10 transitively pulls the SQLitePCLRaw 2.1.11 family, whose
          bundled SQLite is covered by GHSA-2m69-gcr7-jv3q (high). Pin the current 3.x family
@@ -51,6 +51,6 @@
          3.9.0 fails to compile (CS0200: IOpenApiMediaType.Example is read-only in 3.x) and,
          once that generator is stripped, 500s at runtime with MissingMethodException on
          OpenApiResponse.get_Content. Revisit only when this project targets net11.0. -->
-    <PackageReference Include="Microsoft.OpenApi" Version="2.11.0" />
+    <PackageReference Include="Microsoft.OpenApi" Version="3.11.1" />
   </ItemGroup>
 </Project>
