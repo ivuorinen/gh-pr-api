@@ -146,6 +146,10 @@ builder.Services.AddRateLimiter(options =>
 var app = builder.Build();
 
 app.UseExceptionHandler();
+// AddProblemDetails registers the ProblemDetails writer but attaches it to nothing. Status-code
+// pages is what gives an empty-bodied error -- the rate limiter's 429 above all -- the
+// problem+json body the OpenAPI document declares; it has to wrap UseRateLimiter to see it.
+app.UseStatusCodePages();
 app.UseRateLimiter();
 
 app.MapOpenApi("/openapi/v1.json");

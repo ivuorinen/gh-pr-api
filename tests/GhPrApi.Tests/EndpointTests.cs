@@ -266,6 +266,10 @@ public sealed class EndpointTests : IDisposable
         // The limiter is shared by every caller, so a client retrying blind spends the permits
         // of everyone else. Retry-After turns that storm into a single wait.
         Assert.NotNull(rejected.Headers.RetryAfter);
+
+        // The OpenAPI document declares a ProblemDetails body for the 429; the limiter itself
+        // writes none, so this holds only while status-code pages wraps it.
+        Assert.Equal("application/problem+json", rejected.Content.Headers.ContentType?.MediaType);
     }
 
     [Fact]

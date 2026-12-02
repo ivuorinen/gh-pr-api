@@ -89,7 +89,7 @@ The endpoint is rate-limited with two separate fixed-window budgets, because the
 
 Both limits are **process-global and shared by all callers**, not per client — they exist to cap total load on the single upstream GitHub token, so one busy caller can exhaust a window for everyone. The two budgets are independent: exhausting the refresh budget does not block cached reads.
 
-A caller over a limit gets `429 Too Many Requests` with a `Retry-After` header giving the seconds until the window reopens.
+A caller over a limit gets `429 Too Many Requests` with a Problem Details body (`application/problem+json`) and a `Retry-After` header giving the seconds until the window reopens.
 
 Calls to the GitHub GraphQL API automatically retry transient failures (5xx, timeouts) with exponential backoff, up to a 70s total budget per call; a sustained GitHub outage still surfaces as `503 Unable to query GitHub.` once that budget is exhausted.
 
