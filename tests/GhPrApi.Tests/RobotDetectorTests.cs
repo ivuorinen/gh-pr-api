@@ -7,10 +7,12 @@ public sealed class RobotDetectorTests
 {
     private readonly RobotDetector _detector = new();
 
+    // Logins as the GraphQL API returns them: no "[bot]" suffix. The Bot type decides the first;
+    // the "User" rows reach the login-substring fallback.
     [Theory]
-    [InlineData("renovate[bot]", "Bot")]
-    [InlineData("dependabot[bot]", "User")]
-    [InlineData("github-actions[bot]", "User")]
+    [InlineData("renovate", "Bot")]
+    [InlineData("dependabot", "User")]
+    [InlineData("github-actions", "User")]
     public void IsRobot_detects_automation(string login, string typeName)
     {
         var pr = TestPullRequests.Create(authorLogin: login, authorType: typeName);

@@ -23,16 +23,6 @@ public sealed class CiNormalizer
         "SKIPPED",
     };
 
-    private static readonly HashSet<string> PendingCheckRunStatuses = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "EXPECTED",
-        "IN_PROGRESS",
-        "PENDING",
-        "QUEUED",
-        "REQUESTED",
-        "WAITING",
-    };
-
     private static readonly HashSet<string> FailedStatusContextStates = new(StringComparer.OrdinalIgnoreCase)
     {
         "ERROR",

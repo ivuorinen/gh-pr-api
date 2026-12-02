@@ -4,13 +4,14 @@ namespace GhPrApi.Services;
 
 public sealed class RobotDetector
 {
+    // Login substrings, the fallback for automation that does not author as a GitHub App. No
+    // "[bot]" entry: the GraphQL API returns bot logins without the suffix the REST API shows,
+    // and bots are caught by their Bot type below anyway.
     private static readonly string[] KnownRobotIndicators =
     [
-        "[bot]",
         "dependabot",
         "renovate",
         "github-actions",
-        "github-actions[bot]",
         "mergify",
         "pre-commit-ci",
     ];

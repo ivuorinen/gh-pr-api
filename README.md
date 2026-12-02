@@ -121,7 +121,7 @@ Calls to the GitHub GraphQL API automatically retry transient failures (5xx, tim
               "repo": "ivuorinen/example",
               "number": 12,
               "title": "chore(deps): update dotnet-sdk to v10",
-              "author": "renovate[bot]",
+              "author": "renovate",
               "authorType": "Bot",
               "createdAt": "2026-07-01T10:00:00+00:00",
               "age": "5d",
@@ -187,16 +187,16 @@ The second tier is a SQLite file at `GitHub:CachePath`, so cached work survives 
 
 ```markdown
 ## Easy wins
-- [STALE] ivuorinen/example#12: chore(deps): update dotnet-sdk to v10 — renovate[bot] — open 5d — review: awaiting review — ci: passing — branch: up to date — https://github.com/ivuorinen/example/pull/12
+- [STALE] ivuorinen/example#12: chore(deps): update dotnet-sdk to v10 — renovate — open 5d — review: awaiting review — ci: passing — branch: up to date — https://github.com/ivuorinen/example/pull/12
 
 ## Robots
 ### dotnet-sdk
-- [STALE] ivuorinen/example#12: chore(deps): update dotnet-sdk to v10 — renovate[bot] — open 5d — review: awaiting review — ci: passing — branch: up to date — https://github.com/ivuorinen/example/pull/12
+- [STALE] ivuorinen/example#12: chore(deps): update dotnet-sdk to v10 — renovate — open 5d — review: awaiting review — ci: passing — branch: up to date — https://github.com/ivuorinen/example/pull/12
 ```
 
 `## Easy wins` is rendered first when non-empty. The repetition above is intentional — see [Easy wins](#easy-wins) below.
 
-GitHub-sourced text (PR titles, dependency names) is escaped: `<`, `>`, `[`, `]`, `` ` `` and `\` are backslash-escaped and line breaks are collapsed to spaces. PR titles on public repositories are attacker-controlled, and most Markdown renderers pass raw HTML through, so an unescaped title would be an XSS vector in whatever consumes this output. Author logins are not escaped — GitHub restricts them to alphanumerics and hyphens plus the `[bot]` suffix it appends itself.
+GitHub-sourced text (PR titles, dependency names) is escaped: `<`, `>`, `[`, `]`, `` ` `` and `\` are backslash-escaped and line breaks are collapsed to spaces. PR titles on public repositories are attacker-controlled, and most Markdown renderers pass raw HTML through, so an unescaped title would be an XSS vector in whatever consumes this output. Author logins are not escaped — GitHub restricts logins to alphanumerics and single hyphens, so a login cannot introduce Markdown or HTML. Bots included: the GraphQL API returns their logins without the `[bot]` suffix the REST API shows.
 
 If no open PRs exist, Markdown output is exactly:
 
