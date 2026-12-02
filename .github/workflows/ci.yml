@@ -70,6 +70,11 @@ jobs:
       - name: Build
         run: dotnet build --configuration Release --no-restore
 
+      # EnforceCodeStyleInBuild applies the analyzers, not whitespace formatting; only
+      # `dotnet format` checks that.
+      - name: Check formatting
+        run: dotnet format --verify-no-changes --no-restore
+
       - name: Test
         id: test
         run: dotnet test --configuration Release --no-build --collect:"XPlat Code Coverage" --results-directory ./TestResults
