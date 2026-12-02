@@ -6,7 +6,7 @@ notices to travel with them. The .NET runtime in the base image carries its own 
 at /usr/share/dotnet/ThirdPartyNotices.txt.
 
 Update this file when a package that ships in the image is added, removed or
-relicensed.
+relicensed; CONTRIBUTING.md describes the dependency workflow.
 
 ========================================================================
 Microsoft.AspNetCore.OpenApi (dotnet/aspnetcore)

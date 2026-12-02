@@ -6,7 +6,7 @@ The service replaces an AI prompt that shells out to `gh`. It queries GitHub Gra
 
 ## Requirements
 
-- .NET SDK 10.0+ for local development
+- .NET SDK 11.0.100+ for local development (pinned in `global.json`; the app targets `net10.0` and runs on the SDK's runtime). [CONTRIBUTING.md](CONTRIBUTING.md) has the details.
 - Docker for containerized execution
 - GitHub token with enough access to read the target public repositories and pull requests
 
