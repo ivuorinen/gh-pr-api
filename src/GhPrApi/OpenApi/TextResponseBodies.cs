@@ -13,10 +13,10 @@ namespace GhPrApi.OpenApi;
 /// but Microsoft.AspNetCore.OpenApi 10.x builds one response per declaration, keyed by status
 /// code, and the runtime decides how many declarations it gets: ASP.NET Core 10's ApiExplorer
 /// keeps only the last per status code, and ASP.NET Core 11's keeps them all, on which the 10.x
-/// generator throws and /openapi/v1.json returns 500. So the route declares one body per status
-/// code, which documents the same on either runtime, and this endpoint operation transformer adds
-/// the text ones. Replace it with <c>Produces</c> declarations when the project targets net11.0,
-/// whose Microsoft.AspNetCore.OpenApi merges them.
+/// generator throws and /openapi/v1.json returns 500. The app runs on the newest installed runtime
+/// (RollForward in Directory.Build.props), so the route declares one body per status code and this
+/// endpoint operation transformer adds the text ones. Replace it with <c>Produces</c> declarations
+/// when the project targets net11.0, whose Microsoft.AspNetCore.OpenApi merges them.
 /// </remarks>
 internal static class TextResponseBodies
 {

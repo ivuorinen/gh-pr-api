@@ -144,7 +144,8 @@ public sealed class EndpointTests : IDisposable
     {
         // Microsoft.AspNetCore.OpenApi declares only Microsoft.OpenApi >= 2.0.0, so the
         // explicit reference that dodges GHSA-v5pm-xwqc-g5wc can drag the runtime across a
-        // major version. Document generation is where that surfaces, and it is the one
+        // major version, and the app itself rolls forward onto newer runtimes, whose ApiExplorer
+        // the 10.x generator reads. Document generation is where both surface, and it is the one
         // documented endpoint no other test touches.
         using var factory = CreateFactory();
         using var client = factory.CreateClient();

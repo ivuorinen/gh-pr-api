@@ -26,6 +26,25 @@
       "enabled": true
     },
     {
+      "description": "Update .NET in one pull request: the SDK (global.json and CI's dotnet-version) and the Microsoft packages released from the dotnet repositories, which config:recommended already groups as the dotnet monorepo, and the images in the rule below. global.json is copied into the build stage, so the SDK image has to carry the SDK it names. The runtime image may run ahead of the TargetFramework, because the app rolls forward (RollForward in Directory.Build.props). Typed fix because the group changes what ships, and a group takes one commit type.",
+      "extends": [
+        "monorepo:dotnet"
+      ],
+      "groupName": "dotnet",
+      "semanticCommitType": "fix"
+    },
+    {
+      "description": "The build and runtime images join the dotnet group above: monorepo:dotnet matches by source URL, and the images' is not one it lists. The group name is the branch name, so the two rules must spell it the same.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "mcr.microsoft.com/dotnet/**"
+      ],
+      "groupName": "dotnet",
+      "semanticCommitType": "fix"
+    },
+    {
       "description": "These packages stay on the TargetFramework's major. An 11.x Microsoft.Extensions package ships app-local copies of shared-framework assemblies into a net10.0 app, Microsoft.AspNetCore 11.x packages target net11.0, and Microsoft.OpenApi 3.x is incompatible with Microsoft.AspNetCore.OpenApi 10.x (see GhPrApi.csproj). Lift together with the TargetFramework.",
       "matchDatasources": [
         "nuget"
