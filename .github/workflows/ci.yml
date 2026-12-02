@@ -90,13 +90,62 @@ jobs:
           path: TestResults/**/coverage.cobertura.xml
           if-no-files-found: error
 
+  # Unit tests run the app on the runner's .NET, never on the image's, so they cannot see an
+  # image that does not boot. That is how an aspnet:11.0 runtime under a net10.0 app shipped as
+  # `latest` on a green run, before the app rolled forward across majors. Starting the built
+  # image is the only check that runs the app on the image's runtime, and it runs on pull
+  # requests too, so a base-image bump fails its own PR.
+  image-smoke:
+    name: Build and smoke-test image
+    runs-on: ubuntu-latest
+    needs: build-test
+    concurrency:
+      group: ${{ github.workflow }}-smoke-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # amd64 only: a multi-platform build cannot be loaded into the local daemon. The cache is
+      # read, never written, here; the publish job remains the only writer.
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          load: true
+          platforms: linux/amd64
+          tags: gh-pr-api:smoke
+          cache-from: type=gha
+
+      # A dummy token is enough: liveness does not call GitHub, and options validation only
+      # requires a token to be present.
+      - name: Start image and probe liveness
+        run: |
+          docker run -d --name smoke -e GitHub__Token=dummy -p 8080:8080 gh-pr-api:smoke
+          for _ in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/health/live; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs smoke
+          exit 1
+
   publish:
     name: Build and publish image
     runs-on: ubuntu-latest
     # `needs`, not a second workflow: publishing used to live in its own file triggered by the
     # same push, so the two raced and `latest` -- the tag README tells Coolify to deploy -- could
-    # be published from a commit whose tests were still running, or already red.
-    needs: build-test
+    # be published from a commit whose tests were still running, or already red. image-smoke
+    # gates it the same way for an image that builds but cannot start.
+    needs: [build-test, image-smoke]
     # Never from a pull request: a fork PR must not be able to publish, and its token is
     # read-only anyway. Default branch and release tags only.
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
