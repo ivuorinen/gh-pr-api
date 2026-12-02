@@ -204,7 +204,7 @@ If no open PRs exist, Markdown output is exactly:
 No open PRs.
 ```
 
-If GitHub cannot be queried, Markdown output is exactly:
+If GitHub cannot be queried, Markdown output is HTTP 503, `text/markdown`, with exactly this body:
 
 ```text
 Unable to query GitHub.

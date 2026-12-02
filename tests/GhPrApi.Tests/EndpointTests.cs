@@ -121,6 +121,7 @@ public sealed class EndpointTests : IDisposable
         var response = await client.GetAsync("/api/github/open-pull-requests?format=markdown", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("text/markdown", response.Content.Headers.ContentType?.MediaType);
         Assert.Equal("Unable to query GitHub.", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 
@@ -165,7 +166,34 @@ public sealed class EndpointTests : IDisposable
         {
             Assert.True(paths.TryGetProperty(route, out _), $"OpenAPI document is missing {route}.");
         }
+
+        // Each response must declare the bodies the route actually sends. The format-negotiated
+        // route sends three per status code, of which its Produces declarations carry one and
+        // TextResponseBodies adds the rest; the JSON body keeps the generator's component schema.
+        const string negotiated = "/api/github/open-pull-requests";
+        Assert.Equal(["application/json", "text/html", "text/markdown"], MediaTypes(paths, negotiated, "200"));
+        Assert.Equal(
+            "#/components/schemas/PullRequestReport",
+            Response(paths, negotiated, "200").GetProperty("content").GetProperty("application/json")
+                .GetProperty("schema").GetProperty("$ref").GetString());
+        Assert.Equal(["application/problem+json", "text/html", "text/markdown"], MediaTypes(paths, negotiated, "503"));
+        Assert.Equal(["application/problem+json"], MediaTypes(paths, "/api/github/open-pull-requests.json", "503"));
+        Assert.Equal(["text/html"], MediaTypes(paths, "/api/github/open-pull-requests.html", "503"));
     }
+
+    private static JsonElement Response(JsonElement paths, string route, string statusCode) =>
+        paths.GetProperty(route).GetProperty("get").GetProperty("responses").GetProperty(statusCode);
+
+    /// <summary>
+    /// The media types one OpenAPI response declares, sorted so the assertion does not depend on
+    /// the order the generator emits them in.
+    /// </summary>
+    private static string[] MediaTypes(JsonElement paths, string route, string statusCode) =>
+    [
+        .. Response(paths, route, statusCode).GetProperty("content").EnumerateObject()
+            .Select(static mediaType => mediaType.Name)
+            .Order(StringComparer.Ordinal),
+    ];
 
     [Fact]
     public async Task Degraded_report_is_200_with_the_unresolved_list()

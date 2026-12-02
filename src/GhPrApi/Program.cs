@@ -4,6 +4,7 @@ using System.Threading.RateLimiting;
 using GhPrApi.Caching;
 using GhPrApi.GitHub;
 using GhPrApi.Models;
+using GhPrApi.OpenApi;
 using GhPrApi.Options;
 using GhPrApi.Services;
 using Microsoft.AspNetCore.RateLimiting;
@@ -165,12 +166,14 @@ app.MapGet("/health/ready", GetReadiness)
 app.MapGet("/api/github/open-pull-requests", GetOpenPullRequestsAsync)
     .WithName("GetOpenPullRequests")
     .WithSummary("Lists currently open pull requests across public, non-archived GitHub repositories owned by the configured account. Format via ?format=json|markdown|md|html, defaults to json.")
+    // One Produces per status code, the most Microsoft.AspNetCore.OpenApi 10.x documents on every
+    // runtime; TextResponseBodies adds the Markdown and HTML bodies.
     .Produces<PullRequestReport>()
-    .Produces<string>(StatusCodes.Status200OK, "text/markdown")
-    .Produces<string>(StatusCodes.Status200OK, "text/html")
     .ProducesProblem(StatusCodes.Status400BadRequest)
     .ProducesProblem(StatusCodes.Status429TooManyRequests)
     .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+    .AddOpenApiOperationTransformer(
+        TextResponseBodies.For(StatusCodes.Status200OK, StatusCodes.Status503ServiceUnavailable))
     .RequireRateLimiting(RateLimiterPolicies.GitHubApi);
 
 app.MapGet("/api/github/open-pull-requests.json", GetOpenPullRequestsJsonAsync)
@@ -188,7 +191,7 @@ app.MapGet("/api/github/open-pull-requests.html", GetOpenPullRequestsHtmlAsync)
     .Produces<string>(StatusCodes.Status200OK, "text/html")
     .ProducesProblem(StatusCodes.Status400BadRequest)
     .ProducesProblem(StatusCodes.Status429TooManyRequests)
-    .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+    .Produces<string>(StatusCodes.Status503ServiceUnavailable, "text/html")
     .RequireRateLimiting(RateLimiterPolicies.GitHubApi);
 
 app.Run();
@@ -317,7 +320,7 @@ static async Task<IResult> RenderReportAsync(
 
         return format switch
         {
-            ResponseFormat.Markdown => Results.Text("Unable to query GitHub.", "text/plain; charset=utf-8", statusCode: StatusCodes.Status503ServiceUnavailable),
+            ResponseFormat.Markdown => Results.Text("Unable to query GitHub.", "text/markdown; charset=utf-8", statusCode: StatusCodes.Status503ServiceUnavailable),
             ResponseFormat.Html => Results.Text(HtmlReportFormatter.FormatError("Unable to query GitHub."), "text/html; charset=utf-8", statusCode: StatusCodes.Status503ServiceUnavailable),
             _ => Results.Problem(title: "Unable to query GitHub.", statusCode: StatusCodes.Status503ServiceUnavailable),
         };
