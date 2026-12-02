@@ -33,6 +33,16 @@ jobs:
           # later step and to anything that archives the workspace.
           persist-credentials: false
 
+      # The build's code-style check does not look inside raw string literals, and nothing else
+      # covers non-C# files; .editorconfig governs all of them.
+      - name: Set up editorconfig-checker
+        uses: editorconfig-checker/action-editorconfig-checker@51f63319f592f97930c73d9c46184d20bd206393 # v3.0.0
+        with:
+          version: v4.0.2
+
+      - name: Check EditorConfig
+        run: git ls-files -z | xargs -0 editorconfig-checker
+
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:

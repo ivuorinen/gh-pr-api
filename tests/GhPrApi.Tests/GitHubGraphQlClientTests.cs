@@ -43,41 +43,41 @@ public sealed class GitHubGraphQlClientTests
 
     private const string SinglePageResponse = """
         {
-          "data": {
-            "repositoryOwner": {
-              "repositories": {
-                "pageInfo": { "hasNextPage": false, "endCursor": null },
-                "nodes": [
-                  {
-                    "name": "example",
-                    "nameWithOwner": "ivuorinen/example",
-                    "owner": { "login": "ivuorinen" },
-                    "pullRequests": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [
-                        {
-                          "id": "PR_1",
-                          "number": 1,
-                          "title": "Add feature",
-                          "url": "https://github.com/ivuorinen/example/pull/1",
-                          "createdAt": "2026-07-06T10:00:00Z",
-                          "isDraft": false,
-                          "reviewDecision": null,
-                          "mergeStateStatus": "CLEAN",
-                          "mergeable": "MERGEABLE",
-                          "headRefName": "feature/example",
-                          "headRefOid": "abc123def456",
-                          "baseRefName": "main",
-                          "author": { "login": "ivuorinen", "__typename": "User" },
-                          "labels": { "nodes": [] }
-                        }
-                      ]
+            "data": {
+                "repositoryOwner": {
+                    "repositories": {
+                        "pageInfo": { "hasNextPage": false, "endCursor": null },
+                        "nodes": [
+                            {
+                                "name": "example",
+                                "nameWithOwner": "ivuorinen/example",
+                                "owner": { "login": "ivuorinen" },
+                                "pullRequests": {
+                                    "pageInfo": { "hasNextPage": false },
+                                    "nodes": [
+                                        {
+                                            "id": "PR_1",
+                                            "number": 1,
+                                            "title": "Add feature",
+                                            "url": "https://github.com/ivuorinen/example/pull/1",
+                                            "createdAt": "2026-07-06T10:00:00Z",
+                                            "isDraft": false,
+                                            "reviewDecision": null,
+                                            "mergeStateStatus": "CLEAN",
+                                            "mergeable": "MERGEABLE",
+                                            "headRefName": "feature/example",
+                                            "headRefOid": "abc123def456",
+                                            "baseRefName": "main",
+                                            "author": { "login": "ivuorinen", "__typename": "User" },
+                                            "labels": { "nodes": [] }
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
                     }
-                  }
-                ]
-              }
+                }
             }
-          }
         }
         """;
 
@@ -235,22 +235,22 @@ public sealed class GitHubGraphQlClientTests
         // unusable. Nothing covered this mapping before.
         const string response = """
             {
-              "data": {
-                "repository": {
-                  "ref": { "branchProtectionRule": null },
-                  "pullRequest": {
-                    "statusCheckRollup": {
-                      "contexts": {
-                        "nodes": [
-                          { "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS", "isRequired": true },
-                          { "__typename": "StatusContext", "context": "legacy/ci", "state": "SUCCESS", "isRequired": false },
-                          { "__typename": "CheckRun", "name": "", "status": "COMPLETED", "conclusion": "SUCCESS", "isRequired": true }
-                        ]
-                      }
+                "data": {
+                    "repository": {
+                        "ref": { "branchProtectionRule": null },
+                        "pullRequest": {
+                            "statusCheckRollup": {
+                                "contexts": {
+                                    "nodes": [
+                                        { "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS", "isRequired": true },
+                                        { "__typename": "StatusContext", "context": "legacy/ci", "state": "SUCCESS", "isRequired": false },
+                                        { "__typename": "CheckRun", "name": "", "status": "COMPLETED", "conclusion": "SUCCESS", "isRequired": true }
+                                    ]
+                                }
+                            }
+                        }
                     }
-                  }
                 }
-              }
             }
             """;
         var handler = new FakeHttpMessageHandler((_, _) => JsonResponse(response));
@@ -271,18 +271,18 @@ public sealed class GitHubGraphQlClientTests
         // guaranteed. Both feed one case-insensitive set.
         const string response = """
             {
-              "data": {
-                "repository": {
-                  "ref": {
-                    "branchProtectionRule": {
-                      "requiresStatusChecks": true,
-                      "requiredStatusCheckContexts": ["Build"],
-                      "requiredStatusChecks": [ { "context": "build" }, { "context": "test" } ]
+                "data": {
+                    "repository": {
+                        "ref": {
+                            "branchProtectionRule": {
+                                "requiresStatusChecks": true,
+                                "requiredStatusCheckContexts": ["Build"],
+                                "requiredStatusChecks": [ { "context": "build" }, { "context": "test" } ]
+                            }
+                        },
+                        "pullRequest": { "statusCheckRollup": null }
                     }
-                  },
-                  "pullRequest": { "statusCheckRollup": null }
                 }
-              }
             }
             """;
         var handler = new FakeHttpMessageHandler((_, _) => JsonResponse(response));
@@ -300,12 +300,12 @@ public sealed class GitHubGraphQlClientTests
     {
         const string response = """
             {
-              "data": {
-                "repository": {
-                  "ref": null,
-                  "pullRequest": { "statusCheckRollup": { "contexts": { "nodes": [] } } }
+                "data": {
+                    "repository": {
+                        "ref": null,
+                        "pullRequest": { "statusCheckRollup": { "contexts": { "nodes": [] } } }
+                    }
                 }
-              }
             }
             """;
         var handler = new FakeHttpMessageHandler((_, _) => JsonResponse(response));
@@ -320,41 +320,41 @@ public sealed class GitHubGraphQlClientTests
 
     private static string RepositoryPageResponse(string repoName, bool hasNextPage, string? endCursor, bool prHasNextPage = false) => $$"""
         {
-          "data": {
-            "repositoryOwner": {
-              "repositories": {
-                "pageInfo": { "hasNextPage": {{(hasNextPage ? "true" : "false")}}, "endCursor": {{(endCursor is null ? "null" : $"\"{endCursor}\"")}} },
-                "nodes": [
-                  {
-                    "name": "{{repoName}}",
-                    "nameWithOwner": "ivuorinen/{{repoName}}",
-                    "owner": { "login": "ivuorinen" },
-                    "pullRequests": {
-                      "pageInfo": { "hasNextPage": {{(prHasNextPage ? "true" : "false")}} },
-                      "nodes": [
-                        {
-                          "id": "PR_{{repoName}}",
-                          "number": 1,
-                          "title": "Add feature",
-                          "url": "https://github.com/ivuorinen/{{repoName}}/pull/1",
-                          "createdAt": "2026-07-06T10:00:00Z",
-                          "isDraft": false,
-                          "reviewDecision": null,
-                          "mergeStateStatus": "CLEAN",
-                          "mergeable": "MERGEABLE",
-                          "headRefName": "feature/example",
-                          "headRefOid": "abc123def456",
-                          "baseRefName": "main",
-                          "author": { "login": "ivuorinen", "__typename": "User" },
-                          "labels": { "nodes": [] }
-                        }
-                      ]
+            "data": {
+                "repositoryOwner": {
+                    "repositories": {
+                        "pageInfo": { "hasNextPage": {{(hasNextPage ? "true" : "false")}}, "endCursor": {{(endCursor is null ? "null" : $"\"{endCursor}\"")}} },
+                        "nodes": [
+                            {
+                                "name": "{{repoName}}",
+                                "nameWithOwner": "ivuorinen/{{repoName}}",
+                                "owner": { "login": "ivuorinen" },
+                                "pullRequests": {
+                                    "pageInfo": { "hasNextPage": {{(prHasNextPage ? "true" : "false")}} },
+                                    "nodes": [
+                                        {
+                                            "id": "PR_{{repoName}}",
+                                            "number": 1,
+                                            "title": "Add feature",
+                                            "url": "https://github.com/ivuorinen/{{repoName}}/pull/1",
+                                            "createdAt": "2026-07-06T10:00:00Z",
+                                            "isDraft": false,
+                                            "reviewDecision": null,
+                                            "mergeStateStatus": "CLEAN",
+                                            "mergeable": "MERGEABLE",
+                                            "headRefName": "feature/example",
+                                            "headRefOid": "abc123def456",
+                                            "baseRefName": "main",
+                                            "author": { "login": "ivuorinen", "__typename": "User" },
+                                            "labels": { "nodes": [] }
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
                     }
-                  }
-                ]
-              }
+                }
             }
-          }
         }
         """;
 

@@ -153,14 +153,15 @@ public sealed class EndpointTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var paths = document.GetProperty("paths");
-        foreach (var route in new[]
-                 {
-                     "/api/github/open-pull-requests",
-                     "/api/github/open-pull-requests.json",
-                     "/api/github/open-pull-requests.html",
-                     "/health/live",
-                     "/health/ready",
-                 })
+        string[] routes =
+        [
+            "/api/github/open-pull-requests",
+            "/api/github/open-pull-requests.json",
+            "/api/github/open-pull-requests.html",
+            "/health/live",
+            "/health/ready",
+        ];
+        foreach (var route in routes)
         {
             Assert.True(paths.TryGetProperty(route, out _), $"OpenAPI document is missing {route}.");
         }

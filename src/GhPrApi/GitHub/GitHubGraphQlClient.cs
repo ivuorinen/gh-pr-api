@@ -22,95 +22,95 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
 
     private const string OpenPullRequestsQuery = """
         query OpenPullRequests($owner: String!, $repoCursor: String, $repoPageSize: Int!, $prLimit: Int!) {
-          repositoryOwner(login: $owner) {
-            repositories(
-              first: $repoPageSize
-              after: $repoCursor
-              isArchived: false
-              visibility: PUBLIC
-              orderBy: { field: NAME, direction: ASC }
-            ) {
-              pageInfo {
-                hasNextPage
-                endCursor
-              }
-              nodes {
-                name
-                nameWithOwner
-                owner {
-                  login
-                }
-                pullRequests(
-                  first: $prLimit
-                  states: OPEN
-                  orderBy: { field: CREATED_AT, direction: ASC }
+            repositoryOwner(login: $owner) {
+                repositories(
+                    first: $repoPageSize
+                    after: $repoCursor
+                    isArchived: false
+                    visibility: PUBLIC
+                    orderBy: { field: NAME, direction: ASC }
                 ) {
-                  pageInfo {
-                    hasNextPage
-                  }
-                  nodes {
-                    id
-                    number
-                    title
-                    url
-                    createdAt
-                    isDraft
-                    reviewDecision
-                    mergeStateStatus
-                    mergeable
-                    headRefName
-                    headRefOid
-                    baseRefName
-                    author {
-                      login
-                      __typename
+                    pageInfo {
+                        hasNextPage
+                        endCursor
                     }
-                    labels(first: 20) {
-                      nodes {
+                    nodes {
                         name
-                      }
+                        nameWithOwner
+                        owner {
+                            login
+                        }
+                        pullRequests(
+                            first: $prLimit
+                            states: OPEN
+                            orderBy: { field: CREATED_AT, direction: ASC }
+                        ) {
+                            pageInfo {
+                                hasNextPage
+                            }
+                            nodes {
+                                id
+                                number
+                                title
+                                url
+                                createdAt
+                                isDraft
+                                reviewDecision
+                                mergeStateStatus
+                                mergeable
+                                headRefName
+                                headRefOid
+                                baseRefName
+                                author {
+                                    login
+                                    __typename
+                                }
+                                labels(first: 20) {
+                                    nodes {
+                                        name
+                                    }
+                                }
+                            }
+                        }
                     }
-                  }
                 }
-              }
             }
-          }
         }
         """;
 
     private const string PullRequestStatusQuery = """
         query PullRequestStatus($owner: String!, $name: String!, $number: Int!, $baseRefQualifiedName: String!, $contextLimit: Int!) {
-          repository(owner: $owner, name: $name) {
-            ref(qualifiedName: $baseRefQualifiedName) {
-              branchProtectionRule {
-                requiresStatusChecks
-                requiredStatusCheckContexts
-                requiredStatusChecks {
-                  context
-                }
-              }
-            }
-            pullRequest(number: $number) {
-              statusCheckRollup {
-                contexts(first: $contextLimit) {
-                  nodes {
-                    __typename
-                    ... on CheckRun {
-                      name
-                      status
-                      conclusion
-                      isRequired(pullRequestNumber: $number)
+            repository(owner: $owner, name: $name) {
+                ref(qualifiedName: $baseRefQualifiedName) {
+                    branchProtectionRule {
+                        requiresStatusChecks
+                        requiredStatusCheckContexts
+                        requiredStatusChecks {
+                            context
+                        }
                     }
-                    ... on StatusContext {
-                      context
-                      state
-                      isRequired(pullRequestNumber: $number)
-                    }
-                  }
                 }
-              }
+                pullRequest(number: $number) {
+                    statusCheckRollup {
+                        contexts(first: $contextLimit) {
+                            nodes {
+                                __typename
+                                ... on CheckRun {
+                                    name
+                                    status
+                                    conclusion
+                                    isRequired(pullRequestNumber: $number)
+                                }
+                                ... on StatusContext {
+                                    context
+                                    state
+                                    isRequired(pullRequestNumber: $number)
+                                }
+                            }
+                        }
+                    }
+                }
             }
-          }
         }
         """;
 
