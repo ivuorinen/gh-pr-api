@@ -52,5 +52,9 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD ["curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/health/live"]
 
 COPY --from=build /app/publish .
+# The published image redistributes third-party package binaries (Polly, SQLitePCLRaw, the
+# Microsoft.* packages the app brings itself); their licenses require these notices to travel
+# with them.
+COPY LICENSE THIRD-PARTY-NOTICES.txt ./
 USER 1654
 ENTRYPOINT ["dotnet", "GhPrApi.dll"]
