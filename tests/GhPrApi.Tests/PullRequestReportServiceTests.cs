@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using GhPrApi.Caching;
 using GhPrApi.GitHub;
@@ -226,6 +227,80 @@ public sealed class PullRequestReportServiceTests
     }
 
     [Fact]
+    public async Task Each_fetched_status_is_written_once_with_the_ttl_its_verdict_earns()
+    {
+        // The write after the factory is the only thing that gives a settled PR its six hours, and
+        // the only place zero checks is kept short; deleting or inverting it used to leave every
+        // test green. The factory result itself must stay out of L2: HybridCache writes it there in
+        // the background, racing the TTL write.
+        var gitHub = new FakeGitHubGraphQlClient
+        {
+            ListingFactory = (_, _) => Task.FromResult(new GitHubOpenPullRequestsResult(
+                [.. Enumerable.Range(1, 4).Select(number => TestPullRequests.Create(number: number))],
+                Truncated: false)),
+            StatusFactory = static pullRequest => pullRequest.Number switch
+            {
+                1 => OneCheck("COMPLETED", "SUCCESS"),
+                2 => OneCheck("COMPLETED", "FAILURE"),
+                3 => OneCheck("IN_PROGRESS", conclusion: null),
+                _ => NoChecks,
+            },
+        };
+        RecordingHybridCache? recorder = null;
+        var service = CreateService(gitHub, decorateCache: inner => recorder = new RecordingHybridCache(inner));
+
+        await service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
+
+        var expirations = recorder!.SetCalls
+            .Where(static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal))
+            .ToDictionary(
+                static call => int.Parse(call.Key.Split('#', '@')[1], CultureInfo.InvariantCulture),
+                static call => call.Options?.Expiration);
+        Assert.Equal(4, expirations.Count);
+        Assert.Equal(StatusCacheTtl.Settled, expirations[1]);
+        Assert.Equal(TimeSpan.FromSeconds(60), expirations[2]);
+        Assert.Equal(TimeSpan.FromSeconds(30), expirations[3]);
+        Assert.Equal(TimeSpan.FromSeconds(30), expirations[4]);
+        Assert.All(
+            recorder.GetOrCreateCalls.Where(static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal)),
+            static call => Assert.True(
+                call.Options!.Flags!.Value.HasFlag(HybridCacheEntryFlags.DisableDistributedCacheWrite)));
+
+        // A hit inside the window neither calls GitHub nor writes the entry again.
+        await service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
+
+        Assert.Equal(4, gitHub.StatusCallCount);
+        Assert.Equal(4, recorder.SetCalls.Count(static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_pr_polled_before_its_checks_register_is_refetched_once_they_do()
+    {
+        // Zero checks with no branch protection reads as passing. Cached for the settled six
+        // hours, a PR polled in the seconds before its first check registered stayed "passing"
+        // -- an Easy win -- while that check went on to fail. One-second pending TTL, so the
+        // test waits for real expiry instead of reaching into HybridCache's clock.
+        var statusCalls = 0;
+        var gitHub = new FakeGitHubGraphQlClient
+        {
+            ListingFactory = (_, _) => Task.FromResult(new GitHubOpenPullRequestsResult(
+                [TestPullRequests.Create(number: 1)], Truncated: false)),
+            StatusFactory = _ => Interlocked.Increment(ref statusCalls) == 1
+                ? NoChecks
+                : OneCheck("COMPLETED", "FAILURE"),
+        };
+        var service = CreateService(gitHub, statusCacheTtlSeconds: 1);
+
+        var before = await service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromMilliseconds(1500), TestContext.Current.CancellationToken);
+        var after = await service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
+
+        Assert.Equal(NormalizedValues.Ci.Passing, ItemNumbered(before, 1).Ci);
+        Assert.Equal(NormalizedValues.Ci.Failing, ItemNumbered(after, 1).Ci);
+        Assert.Equal(2, gitHub.StatusCallCount);
+    }
+
+    [Fact]
     public async Task A_cached_listing_survives_a_process_restart()
     {
         // L2 is the only reason the SQLite tier exists, and its serializer constrains the shape
@@ -306,10 +381,23 @@ public sealed class PullRequestReportServiceTests
         Assert.Fail($"No durable cache key containing '{keyFragment}' appeared. Keys seen: [{string.Join(", ", seen)}]");
     }
 
+    private static readonly GitHubPullRequestStatusDetails NoChecks = new([], [], RequiresStatusChecks: false);
+
+    private static GitHubPullRequestStatusDetails OneCheck(string status, string? conclusion) => new(
+        [new GitHubStatusCheck("CheckRun", "build", status, conclusion, State: null, IsRequired: true)],
+        [],
+        RequiresStatusChecks: false);
+
+    private static PullRequestItem ItemNumbered(PullRequestReport report, int number) => report.Groups
+        .SelectMany(static g => g.PullRequests ?? [])
+        .First(item => item.Number == number);
+
     private static PullRequestReportService CreateService(
         FakeGitHubGraphQlClient gitHub,
         int cacheTtlSeconds = 300,
-        string? cachePath = null)
+        string? cachePath = null,
+        int statusCacheTtlSeconds = 30,
+        Func<HybridCache, HybridCache>? decorateCache = null)
     {
         var services = new ServiceCollection();
 
@@ -326,13 +414,15 @@ public sealed class PullRequestReportServiceTests
         {
             Owner = "ivuorinen",
             CacheTtlSeconds = cacheTtlSeconds,
-            StatusCacheTtlSeconds = 30,
+            StatusCacheTtlSeconds = statusCacheTtlSeconds,
         });
+
+        var cache = provider.GetRequiredService<HybridCache>();
 
         return new PullRequestReportService(
             gitHub,
             TestSupport.CreateBuilder(new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero)),
-            provider.GetRequiredService<HybridCache>(),
+            decorateCache is null ? cache : decorateCache(cache),
             new CiNormalizer(),
             options,
             NullLogger<PullRequestReportService>.Instance);
@@ -347,6 +437,13 @@ public sealed class PullRequestReportServiceTests
             static (_, _) => Task.FromResult(new GitHubOpenPullRequestsResult([], false));
 
         public IReadOnlyCollection<int> FailingPullRequestNumbers { get; set; } = [];
+
+        /// <summary>
+        /// The status each PR reports. The default, no checks and no branch protection, is what
+        /// the fake returned for every PR before this was configurable; it normalizes to passing.
+        /// </summary>
+        public Func<GitHubPullRequest, GitHubPullRequestStatusDetails> StatusFactory { get; set; } =
+            static _ => NoChecks;
 
         public int ListingCallCount => _listingCallCount;
 
@@ -370,7 +467,51 @@ public sealed class PullRequestReportServiceTests
                     new GitHubQueryException("GitHub GraphQL query failed with HTTP 502."));
             }
 
-            return Task.FromResult(new GitHubPullRequestStatusDetails([], [], RequiresStatusChecks: false));
+            return Task.FromResult(StatusFactory(pullRequest));
         }
+    }
+
+    /// <summary>
+    /// Delegates to a real <see cref="HybridCache"/> and records the entry options of every call.
+    /// </summary>
+    /// <remarks>
+    /// The TTL the service picks is only observable as the options it passes. Reading it back
+    /// from the durable tier would race HybridCache's background writes, so the decision is
+    /// asserted where it is made.
+    /// </remarks>
+    private sealed class RecordingHybridCache(HybridCache inner) : HybridCache
+    {
+        public ConcurrentQueue<(string Key, HybridCacheEntryOptions? Options)> GetOrCreateCalls { get; } = new();
+
+        public ConcurrentQueue<(string Key, HybridCacheEntryOptions? Options)> SetCalls { get; } = new();
+
+        public override ValueTask<T> GetOrCreateAsync<TState, T>(
+            string key,
+            TState state,
+            Func<TState, CancellationToken, ValueTask<T>> factory,
+            HybridCacheEntryOptions? options = null,
+            IEnumerable<string>? tags = null,
+            CancellationToken cancellationToken = default)
+        {
+            GetOrCreateCalls.Enqueue((key, options));
+            return inner.GetOrCreateAsync(key, state, factory, options, tags, cancellationToken);
+        }
+
+        public override ValueTask SetAsync<T>(
+            string key,
+            T value,
+            HybridCacheEntryOptions? options = null,
+            IEnumerable<string>? tags = null,
+            CancellationToken cancellationToken = default)
+        {
+            SetCalls.Enqueue((key, options));
+            return inner.SetAsync(key, value, options, tags, cancellationToken);
+        }
+
+        public override ValueTask RemoveAsync(string key, CancellationToken cancellationToken = default) =>
+            inner.RemoveAsync(key, cancellationToken);
+
+        public override ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken = default) =>
+            inner.RemoveByTagAsync(tag, cancellationToken);
     }
 }

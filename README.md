@@ -30,7 +30,7 @@ Configuration keys:
 | `GitHub:Token` | empty | GitHub API token. Required. |
 | `GitHub:CacheTtlSeconds` | `300` | TTL for the repository and pull-request listing. Per-PR check status has its own adaptive TTL. |
 | `GitHub:CachePath` | `cache.db` | SQLite file backing the durable cache tier. The container image sets this to `/data/cache.db`. |
-| `GitHub:StatusCacheTtlSeconds` | `30` | TTL for a pull request whose checks are still running. A failing verdict uses twice this; an all-green verdict is cached for 6 hours. |
+| `GitHub:StatusCacheTtlSeconds` | `30` | TTL for a pull request whose checks are still running, or that has no checks yet. A failing verdict uses twice this; an all-green verdict (at least one check, all green) is cached for 6 hours. |
 | `GitHub:RepositoryLimit` | `1000` | Maximum number of repositories to inspect. |
 | `GitHub:PullRequestLimitPerRepository` | `100` | Maximum open PRs read per repository. Mirrors the original prompt. |
 | `GitHub:StatusCheckLimitPerPullRequest` | `100` | Maximum status/check contexts read per pull request. |
@@ -176,7 +176,7 @@ Results are cached in two tiers rather than as one report:
 | Repository and PR listing | per owner | `GitHub:CacheTtlSeconds` (300s) |
 | Per-PR check status | per PR **and head commit SHA** | adaptive, below |
 
-Because the status key includes the head commit SHA, a push invalidates it by itself. The TTL then depends on what the checks say: still running uses `GitHub:StatusCacheTtlSeconds` (30s), a failing verdict uses twice that (a re-run keeps the same SHA, and people only re-run red), and an all-green verdict is cached for 6 hours.
+Because the status key includes the head commit SHA, a push invalidates it by itself. The TTL then depends on what the checks say: still running uses `GitHub:StatusCacheTtlSeconds` (30s), a failing verdict uses twice that (a re-run keeps the same SHA, and people only re-run red), and an all-green verdict is cached for 6 hours. All-green means at least one check, all of them green: a pull request with no checks yet keeps the 30s TTL, because its first check may be seconds from registering.
 
 The consequence is that a refresh only re-queries what can actually have changed, and a failure part-way through keeps everything that already succeeded — a retry fetches only the missing pieces instead of starting over.
 

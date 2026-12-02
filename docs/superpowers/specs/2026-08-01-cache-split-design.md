@@ -102,7 +102,8 @@ The rule follows from why people re-run: nobody re-runs green.
 | --- | ---: | --- |
 | any pending / queued / in progress / waiting / expected | 30s | actively changing |
 | any failing / errored / cancelled / timed out | 60s | the case a human re-runs |
-| all successful / neutral / skipped | 6h | settled, and nobody re-runs green |
+| no checks yet | 30s | the first check may be seconds from registering |
+| at least one check, all successful / neutral / skipped | 6h | settled, and nobody re-runs green |
 
 Green PRs are the bulk of the 51, so this keeps nearly all of the saving while removing
 the stale-red trap. 30s comes from `GitHub:StatusCacheTtlSeconds`; failing uses twice that

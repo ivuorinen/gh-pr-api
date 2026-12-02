@@ -159,25 +159,47 @@ public sealed class PullRequestReportService
                     .GetPullRequestStatusDetailsAsync(state.PullRequest, token)
                     .ConfigureAwait(false);
             },
-            new HybridCacheEntryOptions { Expiration = pendingTtl, Flags = flags },
+            new HybridCacheEntryOptions
+            {
+                Expiration = pendingTtl,
+                Flags = flags | HybridCacheEntryFlags.DisableDistributedCacheWrite,
+            },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         // HybridCache fixes entry options before the factory runs, so the TTL cannot depend on
-        // what was fetched. Write with the short TTL, then extend once if the checks turned out
-        // to be settled: two writes on a miss, none on a hit.
+        // what was fetched. The factory result therefore goes to L1 only, and once the verdict
+        // is known one SetAsync writes both tiers with the TTL it earns: no writes on a hit.
+        // GetOrCreateAsync must not write L2 itself: it does so in the background after
+        // releasing its callers, and that write raced the SetAsync below, so the durable tier
+        // could keep the short TTL of a settled entry.
         if (fetched)
         {
-            var ttl = StatusCacheTtl.For(_ciNormalizer.Normalize(details), pendingTtl);
-            if (ttl != pendingTtl)
-            {
-                await _cache.SetAsync(
-                    key,
-                    details,
-                    new HybridCacheEntryOptions { Expiration = ttl },
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
+            await _cache.SetAsync(
+                key,
+                details,
+                new HybridCacheEntryOptions { Expiration = TtlFor(details, pendingTtl) },
+                cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         return details;
+    }
+
+    /// <summary>
+    /// The cache lifetime a status result earns, from the CI verdict it produces.
+    /// </summary>
+    /// <remarks>
+    /// Zero checks is never settled. CI normalizes it to passing when nothing is required, and a
+    /// PR polled in the seconds between opening and its first check registering would then be held
+    /// as passing -- and shown as an Easy win -- for six hours while its CI ran. It keeps the
+    /// pending TTL, so the next fetch sees the checks once they exist.
+    /// </remarks>
+    private TimeSpan TtlFor(GitHubPullRequestStatusDetails details, TimeSpan pendingTtl)
+    {
+        if (details.StatusChecks.Count == 0)
+        {
+            return pendingTtl;
+        }
+
+        return StatusCacheTtl.For(_ciNormalizer.Normalize(details), pendingTtl);
     }
 }
