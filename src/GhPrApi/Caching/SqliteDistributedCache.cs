@@ -29,14 +29,15 @@ public sealed class SqliteDistributedCache : IDistributedCache
 {
     private static readonly TimeSpan CleanupInterval = TimeSpan.FromMinutes(1);
 
-    // Bump this AND the literal in EnsureSchema together for any change to the schema.
-    // A cache file outlives the binary that wrote it (the image declares VOLUME ["/data"], by
-    // design), and CREATE TABLE IF NOT EXISTS silently accepts an older shape — every write
-    // would then fail into the fail-open catch, leaving a permanently dead tier whose only
-    // symptom is log noise. The file is disposable, so a mismatch drops the table rather than
-    // migrating it. The two values are kept in step by
-    // SqliteDistributedCacheTests.The_schema_version_written_matches_the_one_checked.
-    internal const int SchemaVersion = 1;
+    // Bump this for any change to the schema. A cache file outlives the binary that wrote it (the
+    // image declares VOLUME ["/data"], by design), and CREATE TABLE IF NOT EXISTS silently
+    // accepts an older shape — every write would then fail into the fail-open catch, leaving a
+    // permanently dead tier whose only symptom is log noise. The file is disposable, so a
+    // mismatch drops the table rather than migrating it.
+    // A string, because PRAGMA arguments cannot be parameterised: EnsureSchema splices it into
+    // its DDL as a constant interpolation, which keeps CommandText a compile-time constant.
+    private const string SchemaVersionText = "1";
+    private static readonly int SchemaVersion = int.Parse(SchemaVersionText, CultureInfo.InvariantCulture);
 
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -202,12 +203,9 @@ public sealed class SqliteDistributedCache : IDistributedCache
     {
         using var command = connection.CreateCommand();
 
-        // Inline, not a hoisted constant: PRAGMA arguments cannot be parameterised, so
-        // user_version has to be a literal, and assigning CommandText from anything other than a
-        // literal reads as SQL injection to static analysis. There is only one call site.
-        // The literal below must stay in step with SchemaVersion above; the test
-        // The_schema_version_written_matches_the_one_checked enforces that.
-        command.CommandText = """
+        // A constant interpolated string: its only hole is a const string, so the whole text is a
+        // compile-time constant and static analysis does not read it as SQL built at runtime.
+        command.CommandText = $"""
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS cache (
                 key        TEXT    PRIMARY KEY,
@@ -215,7 +213,7 @@ public sealed class SqliteDistributedCache : IDistributedCache
                 expires_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS ix_cache_expires_at ON cache (expires_at);
-            PRAGMA user_version = 1;
+            PRAGMA user_version = {SchemaVersionText};
             """;
         command.ExecuteNonQuery();
     }
