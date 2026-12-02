@@ -432,6 +432,40 @@ public sealed class GitHubGraphQlClientTests
         Assert.Empty(details.StatusChecks);
     }
 
+    [Fact]
+    public async Task GetPullRequestStatusDetailsAsync_reports_when_more_checks_exist_than_were_read()
+    {
+        // The context limit cannot exceed GitHub's page size of 100, so a PR with more checks is
+        // always read in part. The query has to ask whether it was, or nothing downstream knows.
+        const string response = """
+            {
+                "data": {
+                    "repository": {
+                        "ref": null,
+                        "pullRequest": {
+                            "statusCheckRollup": {
+                                "contexts": { "pageInfo": { "hasNextPage": true }, "nodes": [] }
+                            }
+                        }
+                    }
+                }
+            }
+            """;
+        string? query = null;
+        var handler = new FakeHttpMessageHandler(body =>
+        {
+            using var request = JsonDocument.Parse(body);
+            query = request.RootElement.GetProperty("query").GetString();
+            return JsonResponse(response);
+        });
+        var client = CreateClient(handler);
+
+        var details = await client.GetPullRequestStatusDetailsAsync(TestPullRequests.Create(), CancellationToken.None);
+
+        Assert.True(details.ChecksTruncated);
+        Assert.Matches(@"contexts\(first: \$contextLimit\) \{\s+pageInfo \{\s+hasNextPage", query);
+    }
+
     private static string RepositoryPageResponse(string repoName, bool hasNextPage, string? endCursor, bool prHasNextPage = false) => $$"""
         {
             "data": {

@@ -274,6 +274,29 @@ public sealed class PullRequestReportServiceTests
     }
 
     [Fact]
+    public async Task A_pr_with_more_checks_than_were_read_marks_the_report_truncated()
+    {
+        // The listing limits already set `truncated`; the per-PR context limit is the same kind
+        // of cut and must reach the caller the same way.
+        var gitHub = new FakeGitHubGraphQlClient
+        {
+            ListingFactory = (_, _) => Task.FromResult(new GitHubOpenPullRequestsResult(
+                [TestPullRequests.Create(number: 1), TestPullRequests.Create(number: 2)], Truncated: false)),
+            StatusFactory = static pullRequest => pullRequest.Number == 2
+                ? OneCheck("COMPLETED", "SUCCESS") with { ChecksTruncated = true }
+                : OneCheck("COMPLETED", "SUCCESS"),
+        };
+        var service = CreateService(gitHub);
+
+        var report = await service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
+
+        Assert.True(report.Truncated);
+        Assert.False(report.Degraded);
+        Assert.Equal(NormalizedValues.Ci.Passing, ItemNumbered(report, 1).Ci);
+        Assert.Equal(NormalizedValues.Ci.Pending, ItemNumbered(report, 2).Ci);
+    }
+
+    [Fact]
     public async Task A_pr_polled_before_its_checks_register_is_refetched_once_they_do()
     {
         // Zero checks with no branch protection reads as passing. Cached for the settled six

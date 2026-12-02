@@ -94,6 +94,9 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
                 pullRequest(number: $number) {
                     statusCheckRollup {
                         contexts(first: $contextLimit) {
+                            pageInfo {
+                                hasNextPage
+                            }
                             nodes {
                                 __typename
                                 ... on CheckRun {
@@ -226,7 +229,8 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
             },
             cancellationToken).ConfigureAwait(false);
 
-        var nodes = response.Repository?.PullRequest?.StatusCheckRollup?.Contexts?.Nodes ?? [];
+        var contexts = response.Repository?.PullRequest?.StatusCheckRollup?.Contexts;
+        var nodes = contexts?.Nodes ?? [];
         var checks = nodes
             .Where(static node => node is not null)
             .Cast<StatusCheckNode>()
@@ -271,7 +275,8 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
             // The HashSet above de-duplicates case-insensitively; the array keeps that result
             // while staying serializable, which IReadOnlySet is not under System.Text.Json.
             requiredNames.ToArray(),
-            branchProtectionRule?.RequiresStatusChecks == true);
+            branchProtectionRule?.RequiresStatusChecks == true,
+            ChecksTruncated: contexts?.PageInfo?.HasNextPage == true);
     }
 
     private async Task<TData> ExecuteAsync<TData>(
@@ -497,7 +502,7 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
 
     private sealed record StatusCheckRollup(StatusCheckContextConnection? Contexts);
 
-    private sealed record StatusCheckContextConnection(IReadOnlyList<StatusCheckNode?> Nodes);
+    private sealed record StatusCheckContextConnection(PageInfo? PageInfo, IReadOnlyList<StatusCheckNode?> Nodes);
 
     private sealed record StatusCheckNode(
         [property: JsonPropertyName("__typename")] string TypeName,

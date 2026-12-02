@@ -103,6 +103,43 @@ public sealed class CiNormalizerTests
         Assert.Equal(NormalizedValues.Ci.Pending, _normalizer.Normalize(details));
     }
 
+    [Theory]
+    [InlineData(false, "SUCCESS", NormalizedValues.Ci.Pending)]
+    [InlineData(true, "SUCCESS", NormalizedValues.Ci.Pending)]
+    [InlineData(false, "FAILURE", NormalizedValues.Ci.Failing)]
+    public void Normalize_never_passes_a_green_first_page_when_more_checks_exist(
+        bool isRequired,
+        string conclusion,
+        string expected)
+    {
+        // A matrix of 120 runs with run 115 red: GitHub returns the first 100, all green. With no
+        // required names known, a check past the page can fail (no protection) or be required
+        // (isRequired path), so green there is only "not failing yet". A visible failure still
+        // decides.
+        var details = new GitHubPullRequestStatusDetails(
+            [CheckRun("build", status: "COMPLETED", conclusion: conclusion, isRequired: isRequired)],
+            [],
+            RequiresStatusChecks: false,
+            ChecksTruncated: true);
+
+        Assert.Equal(expected, _normalizer.Normalize(details));
+    }
+
+    [Fact]
+    public void Normalize_passes_a_truncated_set_when_every_named_required_check_is_green()
+    {
+        // With the required names known, one past the page is synthesised as missing (pending),
+        // and the unseen rest are not required. Holding this one pending would keep every large
+        // protected PR from ever reading passing.
+        var details = new GitHubPullRequestStatusDetails(
+            [CheckRun("build", status: "COMPLETED", conclusion: "SUCCESS")],
+            Required("build"),
+            RequiresStatusChecks: true,
+            ChecksTruncated: true);
+
+        Assert.Equal(NormalizedValues.Ci.Passing, _normalizer.Normalize(details));
+    }
+
     private static GitHubPullRequestStatusDetails Details(
         IReadOnlyList<string> requiredNames,
         params GitHubStatusCheck[] checks) => new(checks, requiredNames, RequiresStatusChecks: requiredNames.Count > 0);

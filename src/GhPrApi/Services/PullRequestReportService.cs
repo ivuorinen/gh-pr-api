@@ -117,7 +117,9 @@ public sealed class PullRequestReportService
 
         // The assembled report is deliberately not cached: it is derived from the parts above,
         // and caching it would restore the all-or-nothing unit this split exists to remove.
-        var truncated = listing.Truncated || statusBudget < listing.PullRequests.Count;
+        var truncated = listing.Truncated
+            || statusBudget < listing.PullRequests.Count
+            || enriched.Any(static pullRequest => pullRequest.StatusDetails?.ChecksTruncated == true);
 
         return _builder.Build(owner, enriched, truncated, unresolvedIds);
     }

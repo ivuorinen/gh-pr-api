@@ -52,6 +52,24 @@ public sealed class CiNormalizer
             return NormalizedValues.Ci.Pending;
         }
 
+        var verdict = Judge(statusDetails);
+
+        // A first page of checks that is all green is not a pass: the checks past it can fail,
+        // or be required. Known required names are the exception. A required check past the page
+        // is then synthesised as missing, which is pending already, and the unseen rest are not
+        // required and do not decide the verdict.
+        return statusDetails.ChecksTruncated
+            && statusDetails.RequiredStatusCheckNames.Count == 0
+            && verdict == NormalizedValues.Ci.Passing
+                ? NormalizedValues.Ci.Pending
+                : verdict;
+    }
+
+    /// <summary>
+    /// The verdict on the checks GitHub returned, before accounting for any it did not.
+    /// </summary>
+    private static string Judge(GitHubPullRequestStatusDetails statusDetails)
+    {
         var requiredChecks = SelectRequiredChecks(statusDetails).ToArray();
         if (requiredChecks.Length == 0)
         {

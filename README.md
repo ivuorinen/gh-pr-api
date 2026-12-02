@@ -33,7 +33,7 @@ Configuration keys:
 | `GitHub:StatusCacheTtlSeconds` | `30` | TTL for a pull request whose checks are still running, or that has no checks yet. A failing verdict uses twice this; an all-green verdict (at least one check, all green) is cached for 6 hours. |
 | `GitHub:RepositoryLimit` | `1000` | Maximum number of repositories to inspect. |
 | `GitHub:PullRequestLimitPerRepository` | `100` | Maximum open PRs read per repository. Mirrors the original prompt. |
-| `GitHub:StatusCheckLimitPerPullRequest` | `100` | Maximum status/check contexts read per pull request. |
+| `GitHub:StatusCheckLimitPerPullRequest` | `100` | Maximum status/check contexts read per pull request, at most 100. A pull request with more sets `truncated`. |
 
 The API does not require a separate inbound API key. The static token is the upstream GitHub token and is read from configuration/environment only. It is never included in responses.
 
@@ -151,13 +151,14 @@ Groups appear in a fixed order: `easy-wins`, `security-updates`, `human-prs`, `r
 
 **`easy-wins` is an overlay, not a partition.** Every PR it lists is *also* listed in its normal group, so summing the sizes of all groups over-counts. `totalCount` is the authoritative number of distinct open PRs and counts each one exactly once.
 
-`truncated` is `true` if the response may not reflect the full picture, for any of three reasons:
+`truncated` is `true` if the response may not reflect the full picture, for any of four reasons:
 
 - `GitHub:RepositoryLimit` cut the repository scan short;
 - `GitHub:PullRequestLimitPerRepository` cut a repository's PR list short;
 - more than 500 open PRs were found, so check status was fetched for the first 500 only. The rest are listed with `"ci": "unknown"`. This is a cap on the per-PR fan-out — one request would otherwise issue up to 100,000 upstream calls at the default limits.
+- a pull request has more checks than `GitHub:StatusCheckLimitPerPullRequest` (at most 100, GitHub's page size), so its CI was judged on the first page of checks only. Unless branch protection names the required checks, such a pull request reads `pending` rather than `passing` while that page is all green, because a check past it could fail.
 
-The third case is `truncated`, not `degraded`: nothing failed, the work was simply not attempted.
+The third and fourth cases are `truncated`, not `degraded`: nothing failed, the work was simply not attempted.
 
 If no open PRs exist, the JSON response is HTTP 200 with `totalCount: 0`, an empty `groups` array, and `message: "No open PRs."`.
 
