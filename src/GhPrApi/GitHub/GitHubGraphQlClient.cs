@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using GhPrApi.Options;
 using Microsoft.Extensions.Options;
+using Polly;
 
 namespace GhPrApi.GitHub;
 
@@ -286,10 +287,29 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
         };
         message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", GetToken());
 
-        using var response = await _httpClient.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        HttpResponseMessage sent;
+        try
+        {
+            sent = await _httpClient.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
+        {
+            throw TransportFailure(ex);
+        }
+
+        using var response = sent;
         if (!response.IsSuccessStatusCode)
         {
-            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            string body;
+            try
+            {
+                body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
+            {
+                body = $"(body unreadable: {ex.GetType().Name})";
+            }
+
             _logger.LogWarning(
                 "GitHub GraphQL query failed with HTTP {StatusCode}: {Body}",
                 (int)response.StatusCode,
@@ -298,9 +318,17 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
             throw new GitHubQueryException($"GitHub GraphQL query failed with HTTP {(int)response.StatusCode}.");
         }
 
-        var graphQlResponse = await response.Content
-            .ReadFromJsonAsync<GraphQlResponse<TData>>(JsonOptions, cancellationToken)
-            .ConfigureAwait(false);
+        GraphQlResponse<TData>? graphQlResponse;
+        try
+        {
+            graphQlResponse = await response.Content
+                .ReadFromJsonAsync<GraphQlResponse<TData>>(JsonOptions, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is JsonException || IsTransportFailure(ex, cancellationToken))
+        {
+            throw TransportFailure(ex);
+        }
 
         if (graphQlResponse is null)
         {
@@ -324,6 +352,35 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
 
         _healthState.RecordSuccess();
         return graphQlResponse.Data;
+    }
+
+    /// <summary>
+    /// Whether an exception raised while sending a request or reading its body is an upstream
+    /// failure rather than the caller giving up. The standard resilience handler surfaces an
+    /// exhausted retry budget as <see cref="ExecutionRejectedException"/> (timeout, open
+    /// circuit, rate limiter), and the socket layer as <see cref="HttpRequestException"/> or
+    /// <see cref="IOException"/>; none of them is a <see cref="GitHubQueryException"/>, so before
+    /// this translation one PR's timeout escaped the per-PR handler and failed the whole report,
+    /// and readiness kept reporting GitHub reachable through a network outage.
+    /// Cancellation is a failure only when the caller's token did not request it: a client that
+    /// disconnects must not mark GitHub unhealthy.
+    /// </summary>
+    private static bool IsTransportFailure(Exception exception, CancellationToken cancellationToken) =>
+        exception switch
+        {
+            HttpRequestException or IOException or ExecutionRejectedException => true,
+            OperationCanceledException => !cancellationToken.IsCancellationRequested,
+            _ => false,
+        };
+
+    /// <summary>
+    /// Records the failure and wraps it, so every upstream failure reaches callers as the one
+    /// exception type they handle, with the original kept as the inner exception for the log.
+    /// </summary>
+    private GitHubQueryException TransportFailure(Exception exception)
+    {
+        _healthState.RecordFailure();
+        return new GitHubQueryException($"GitHub GraphQL request failed ({exception.GetType().Name}).", exception);
     }
 
     private static string Truncate(string value, int maxLength) =>
