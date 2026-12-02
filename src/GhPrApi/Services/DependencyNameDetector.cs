@@ -18,6 +18,25 @@ public sealed partial class DependencyNameDetector
             return new DependencyDetection(NormalizedValues.Dependency.MultipleDependencies, "high");
         }
 
+        // Dependabot's title names the dependency exactly ("Bump <dependency> from X to Y"). Its
+        // branch puts the manifest directory in front of the name, which only the fallback below
+        // has to strip, and cannot always strip correctly. Its several-dependency PRs are told
+        // apart by their branch or title here, where no other bot's "Bump ... and ..." can match.
+        var headRefName = pullRequest.HeadRefName.Trim();
+        if (DependabotBranchRegex().IsMatch(headRefName))
+        {
+            if (DependabotMultiBranchRegex().IsMatch(headRefName) || GroupedBumpTitleRegex().IsMatch(pullRequest.Title))
+            {
+                return new DependencyDetection(NormalizedValues.Dependency.MultipleDependencies, "high");
+            }
+
+            var titled = MatchDependency(BumpDependencyTitleRegex(), pullRequest.Title);
+            if (titled is not null)
+            {
+                return new DependencyDetection(titled, "high");
+            }
+        }
+
         var branchCandidate = DetectFromBranchName(pullRequest.HeadRefName);
         if (!string.IsNullOrWhiteSpace(branchCandidate))
         {
@@ -50,7 +69,15 @@ public sealed partial class DependencyNameDetector
         var dependabotMatch = DependabotBranchRegex().Match(normalized);
         if (dependabotMatch.Success)
         {
-            return NormalizeDependencyCandidate(dependabotMatch.Groups["dependency"].Value);
+            // dependabot/<ecosystem>/<directory>/<dependency>-<version>, the directory present
+            // only for a manifest outside the root. Keep the last segment, plus its npm scope
+            // ("@types/node"). An owner/name dependency such as a GitHub Action loses its owner
+            // here, which is why Detect reads Dependabot's title first.
+            var segments = dependabotMatch.Groups["dependency"].Value.Split('/');
+            var dependency = segments.Length > 1 && segments[^2].StartsWith('@')
+                ? $"{segments[^2]}/{segments[^1]}"
+                : segments[^1];
+            return NormalizeDependencyCandidate(dependency);
         }
 
         var renovateMatch = RenovateBranchRegex().Match(normalized);
@@ -66,20 +93,20 @@ public sealed partial class DependencyNameDetector
     {
         foreach (var regex in new[] { UpdateDependencyTitleRegex(), BumpDependencyTitleRegex(), BacktickDependencyTitleRegex() })
         {
-            var match = regex.Match(title);
-            if (!match.Success)
-            {
-                continue;
-            }
-
-            var candidate = NormalizeDependencyCandidate(match.Groups["dependency"].Value);
-            if (!string.IsNullOrWhiteSpace(candidate))
+            var candidate = MatchDependency(regex, title);
+            if (candidate is not null)
             {
                 return candidate;
             }
         }
 
         return null;
+    }
+
+    private static string? MatchDependency(Regex regex, string text)
+    {
+        var match = regex.Match(text);
+        return match.Success ? NormalizeDependencyCandidate(match.Groups["dependency"].Value) : null;
     }
 
     private static string? NormalizeDependencyCandidate(string candidate)
@@ -101,6 +128,15 @@ public sealed partial class DependencyNameDetector
 
     [GeneratedRegex("^dependabot/[^/]+/(?<dependency>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DependabotBranchRegex();
+
+    // Dependabot's branch for a PR that updates several dependencies ends in multi-<hash>.
+    [GeneratedRegex("^dependabot/.+/multi-[0-9a-f]+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DependabotMultiBranchRegex();
+
+    // Dependabot's titles for several dependencies: "Bump a and b", "Bump a, b and c", and a
+    // grouped update's "Bump the <group> group ...".
+    [GeneratedRegex(@"\bbump (?:the \S+ group\b|\S+(?:, \S+)* and \S)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex GroupedBumpTitleRegex();
 
     [GeneratedRegex("^renovate/(?<dependency>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RenovateBranchRegex();

@@ -225,9 +225,9 @@ public sealed class HtmlReportFormatterTests
     [Fact]
     public void Format_html_encodes_the_region_label()
     {
-        // A dependency name comes from the head ref through an unrestricted capture
-        // (^dependabot/[^/]+/(?<dependency>.+)$), so a fork PR can put markup characters into a
-        // group label. The label reaches an attribute value, which nothing covered before.
+        // A dependency name can come from the head ref's last segment, which nothing restricts, so
+        // a fork PR can put markup characters into a group label. The label reaches an attribute
+        // value, which nothing covered before.
         var now = new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero);
         var pullRequest = TestPullRequests.Create(
             number: 1,

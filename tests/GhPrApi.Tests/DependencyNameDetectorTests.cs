@@ -23,6 +23,64 @@ public sealed class DependencyNameDetectorTests
         Assert.Equal("high", result.Confidence);
     }
 
+    // Branches this repository's own Dependabot opened: the manifest lives in src/GhPrApi, so the
+    // directory sits between the ecosystem and the name. The title names the package exactly, in
+    // the casing a Renovate PR for it groups with case-insensitively.
+    [Theory]
+    [InlineData("dependabot/nuget/src/GhPrApi/Microsoft.Data.Sqlite-11.0.0", "chore: Bump Microsoft.Data.Sqlite from 10.0.10 to 11.0.0", "Microsoft.Data.Sqlite")]
+    [InlineData("dependabot/nuget/src/GhPrApi/Microsoft.Extensions.Caching.Hybrid-11.0.1", "chore: Bump Microsoft.Extensions.Caching.Hybrid from 10.8.0 to 11.0.1", "Microsoft.Extensions.Caching.Hybrid")]
+    public void Detect_reads_dependabot_dependency_from_title_not_manifest_directory(string branch, string title, string expected)
+    {
+        var pr = TestPullRequests.Create(title: title, authorLogin: "dependabot", authorType: "Bot", headRefName: branch);
+
+        var result = _detector.Detect(pr, isRobot: true);
+
+        Assert.Equal(expected, result.Name);
+        Assert.Equal("high", result.Confidence);
+    }
+
+    // A title that does not name the dependency leaves the branch; its directory has to go.
+    [Theory]
+    [InlineData("dependabot/nuget/src/GhPrApi/Microsoft.Data.Sqlite-11.0.0", "Microsoft.Data.Sqlite")]
+    [InlineData("dependabot/npm_and_yarn/frontend/@types/node-20.1.0", "@types/node")]
+    [InlineData("dependabot/npm_and_yarn/@types/node-20.1.0", "@types/node")]
+    public void Detect_strips_the_manifest_directory_from_a_dependabot_branch(string branch, string expected)
+    {
+        var pr = TestPullRequests.Create(title: "chore(deps): dependency update", authorLogin: "dependabot", authorType: "Bot", headRefName: branch);
+
+        var result = _detector.Detect(pr, isRobot: true);
+
+        Assert.Equal(expected, result.Name);
+    }
+
+    [Theory]
+    [InlineData("dependabot/nuget/src/GhPrApi/multi-d9716f9d94", "chore: Bump Microsoft.AspNetCore.OpenApi and Microsoft.OpenApi")]
+    [InlineData("dependabot/nuget/src/GhPrApi/multi-d9716f9d94", "chore(deps): dependency update")]
+    [InlineData("dependabot/npm_and_yarn/frontend/eslint-3f2a1b", "Bump the eslint group in /frontend with 3 updates")]
+    [InlineData("dependabot/npm_and_yarn/frontend/a-1.0.0", "Bump a, b and c in /frontend")]
+    public void Detect_returns_multiple_dependencies_for_a_dependabot_multi_update(string branch, string title)
+    {
+        var pr = TestPullRequests.Create(title: title, authorLogin: "dependabot", authorType: "Bot", headRefName: branch);
+
+        var result = _detector.Detect(pr, isRobot: true);
+
+        Assert.Equal(NormalizedValues.Dependency.MultipleDependencies, result.Name);
+    }
+
+    [Fact]
+    public void Detect_does_not_read_another_bots_bump_and_title_as_several_dependencies()
+    {
+        var pr = TestPullRequests.Create(
+            title: "Bump version and changelog",
+            authorLogin: "release-bot",
+            authorType: "Bot",
+            headRefName: "release/1.2.0");
+
+        var result = _detector.Detect(pr, isRobot: true);
+
+        Assert.Equal(NormalizedValues.Dependency.OtherRobotPullRequests, result.Name);
+    }
+
     [Fact]
     public void Detect_reads_renovate_dependency_from_branch()
     {
