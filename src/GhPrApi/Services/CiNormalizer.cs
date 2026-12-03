@@ -45,14 +45,12 @@ public sealed class CiNormalizer
         var verdict = Judge(statusDetails);
 
         // A first page of checks that is all green is not a pass: the checks past it can fail,
-        // or be required. Known required names are the exception. A required check past the page
-        // is then synthesised as missing, which is pending already, and the unseen rest are not
-        // required and do not decide the verdict.
-        return statusDetails.ChecksTruncated
-            && statusDetails.RequiredStatusCheckNames.Count == 0
-            && verdict == NormalizedValues.Ci.Passing
-                ? NormalizedValues.Ci.Pending
-                : verdict;
+        // or be required. Known required names do not change that. GitHub requires every check
+        // run and commit status that carries a required name, and one past the page can share
+        // the name of a green one on it.
+        return statusDetails.ChecksTruncated && verdict == NormalizedValues.Ci.Passing
+            ? NormalizedValues.Ci.Pending
+            : verdict;
     }
 
     /// <summary>

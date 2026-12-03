@@ -157,7 +157,7 @@ Groups appear in a fixed order: `easy-wins`, `security-updates`, `human-prs`, `r
 - `GitHub:RepositoryLimit` cut the repository scan short;
 - `GitHub:PullRequestLimitPerRepository` cut a repository's PR list short;
 - more than 500 open PRs were found, so check status was fetched for the first 500 only. The rest are listed with `"ci": "unknown"`. This is a cap on the per-PR fan-out — one request would otherwise issue up to 100,000 upstream calls at the default limits.
-- a pull request has more checks than `GitHub:StatusCheckLimitPerPullRequest` (at most 100, GitHub's page size), so its CI was judged on the first page of checks only. Unless branch protection names the required checks, such a pull request reads `pending` rather than `passing` while that page is all green, because a check past it could fail.
+- a pull request has more checks than `GitHub:StatusCheckLimitPerPullRequest` (at most 100, GitHub's page size), so its CI was judged on the first page of checks only. Such a pull request reads `pending` rather than `passing` while that page is all green, because a check past it could fail. That holds when branch protection names the required checks too: a check past the page can share a required name with a green one on it, and GitHub requires both to pass.
 
 The third and fourth cases are `truncated`, not `degraded`: nothing failed, the work was simply not attempted.
 

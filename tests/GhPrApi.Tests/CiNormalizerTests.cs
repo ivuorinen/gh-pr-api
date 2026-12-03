@@ -126,18 +126,18 @@ public sealed class CiNormalizerTests
     }
 
     [Fact]
-    public void Normalize_passes_a_truncated_set_when_every_named_required_check_is_green()
+    public void Normalize_holds_a_truncated_set_pending_even_when_every_named_required_check_is_green()
     {
-        // With the required names known, one past the page is synthesised as missing (pending),
-        // and the unseen rest are not required. Holding this one pending would keep every large
-        // protected PR from ever reading passing.
+        // Known required names do not make a green first page a pass. A failing commit status
+        // named "build" past the page shares its name with the green check run on it, and GitHub
+        // requires both to pass.
         var details = new GitHubPullRequestStatusDetails(
             [CheckRun("build", status: "COMPLETED", conclusion: "SUCCESS")],
             Required("build"),
             RequiresStatusChecks: true,
             ChecksTruncated: true);
 
-        Assert.Equal(NormalizedValues.Ci.Passing, _normalizer.Normalize(details));
+        Assert.Equal(NormalizedValues.Ci.Pending, _normalizer.Normalize(details));
     }
 
     private static GitHubPullRequestStatusDetails Details(
