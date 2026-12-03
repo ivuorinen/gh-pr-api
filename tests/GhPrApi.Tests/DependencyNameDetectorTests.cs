@@ -75,17 +75,22 @@ public sealed class DependencyNameDetectorTests
         Assert.Equal(_detector.Detect(renovate, isRobot: true).Name, _detector.Detect(dependabot, isRobot: true).Name);
     }
 
-    // Renovate puts the update type in front of a group's slug only, and a group's branch carries
-    // no version; a single dependency's branch always ends in one. The prefix comes off the former,
-    // so a group's major and minor updates share a name, and stays on the latter, where it belongs
-    // to the dependency.
+    // A single dependency's Renovate branch ends in the version it updates to, which always has a
+    // dot ("-0.x", "-10.0.0"); the version comes off and a leading "pin-" stays, as part of the
+    // name. A group's branch has no version, and Renovate puts the update type in front of its slug
+    // ("major-", "major-<N>-", "patch-"); that comes off, so a group's updates share one name, and a
+    // trailing number stays, as part of the slug.
     [Theory]
     [InlineData("renovate/major-react-monorepo", "react-monorepo")]
     [InlineData("renovate/patch-react-monorepo", "react-monorepo")]
+    [InlineData("renovate/major-5-react-monorepo", "react-monorepo")]
     [InlineData("renovate/react-monorepo", "react-monorepo")]
+    [InlineData("renovate/major-widget-2", "widget-2")]
+    [InlineData("renovate/widget-2", "widget-2")]
     [InlineData("renovate/pin-utils-0.x", "pin-utils")]
     [InlineData("renovate/major-utils-2.x", "major-utils")]
-    public void Detect_strips_the_update_type_from_a_renovate_group_branch_only(string branch, string expected)
+    [InlineData("renovate/eslint-10.0.0", "eslint")]
+    public void Detect_tells_a_renovate_group_branch_from_a_single_dependency_one(string branch, string expected)
     {
         var pr = TestPullRequests.Create(title: "chore(deps): update", authorLogin: "renovate", authorType: "Bot", headRefName: branch);
 

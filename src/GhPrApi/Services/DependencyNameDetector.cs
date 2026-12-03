@@ -82,13 +82,25 @@ public sealed partial class DependencyNameDetector
             var dependency = keepsOwner
                 ? $"{segments[^2]}/{segments[^1]}"
                 : segments[^1];
-            return NormalizeDependencyCandidate(dependency, fromBranch: true);
+
+            // The version can be a bare number here ("node-20", "checkout-5").
+            return NameOrNull(DependabotVersionSuffixRegex().Replace(Spell(dependency), string.Empty));
         }
 
         var renovateMatch = RenovateBranchRegex().Match(normalized);
         if (renovateMatch.Success)
         {
-            return NormalizeDependencyCandidate(renovateMatch.Groups["dependency"].Value, fromBranch: true);
+            // A single dependency's branch ends in the version it updates to, written with a dot
+            // ("-0.x" by default, "-10.0.0"). It comes off, and a leading "pin-" stays, as part of
+            // the name. A group's branch has no version, and Renovate puts the update type in
+            // front of its slug ("major-react-monorepo"). That comes off instead, and a trailing
+            // number stays, as part of the slug ("widget-2"). Telling the two apart by whether any
+            // trailing number came off read "major-widget-2" as "major-widget".
+            var name = Spell(renovateMatch.Groups["dependency"].Value);
+            var unversioned = RenovateVersionSuffixRegex().Replace(name, string.Empty);
+            return NameOrNull(unversioned.Length != name.Length
+                ? unversioned
+                : RenovateUpdateTypeRegex().Replace(name, string.Empty));
         }
 
         return null;
@@ -108,49 +120,34 @@ public sealed partial class DependencyNameDetector
         return null;
     }
 
+    /// <summary>
+    /// The dependency a title names, spelled as a branch's is.
+    /// </summary>
+    /// <remarks>
+    /// A title carries no version and no update type, so nothing else comes off: the branch
+    /// strips read "crc-32" as "crc", "@acme/widget-2" as "@acme/widget" and "pin-utils" as
+    /// "utils".
+    /// </remarks>
     private static string? MatchDependency(Regex regex, string text)
     {
         var match = regex.Match(text);
-        return match.Success
-            ? NormalizeDependencyCandidate(match.Groups["dependency"].Value, fromBranch: false)
-            : null;
+        return match.Success ? NameOrNull(Spell(match.Groups["dependency"].Value)) : null;
     }
 
     /// <summary>
-    /// The name a branch or a title gives, spelled the same way for both, so that one dependency
-    /// reads alike from a Dependabot title and from a Renovate branch and its updates share a
-    /// group.
+    /// A dependency's name spelled the same way whichever branch or title gives it, so that one
+    /// dependency reads alike from a Dependabot title and from a Renovate branch and its updates
+    /// share a group: quotes off, an encoded slash decoded, underscores as hyphens.
     /// </summary>
-    /// <param name="candidate">The name as the branch or title gives it.</param>
-    /// <param name="fromBranch">
-    /// True for a branch name. A single dependency's branch ends in the version it updates to,
-    /// which comes off. A Renovate group's branch carries no version, and Renovate puts the update
-    /// type in front of the group's slug ("major-react-monorepo"), which comes off instead. False
-    /// for a name taken from a title, which carries neither: stripping them there read "crc-32" as
-    /// "crc", "@acme/widget-2" as "@acme/widget" and "pin-utils" as "utils".
-    /// </param>
-    private static string? NormalizeDependencyCandidate(string candidate, bool fromBranch)
+    private static string Spell(string candidate) => candidate
+        .Trim()
+        .Trim('`', '\'', '"')
+        .Replace("%2f", "/", StringComparison.OrdinalIgnoreCase)
+        .Replace("_", "-", StringComparison.Ordinal);
+
+    private static string? NameOrNull(string name)
     {
-        var value = candidate.Trim().Trim('`', '\'', '"');
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        value = value.Replace("%2f", "/", StringComparison.OrdinalIgnoreCase);
-        value = value.Replace("_", "-", StringComparison.Ordinal);
-        if (fromBranch)
-        {
-            // Only one of the two applies: stripping the update type from a versioned branch
-            // read the dependency "pin-utils" as "utils".
-            var unversioned = VersionSuffixRegex().Replace(value, string.Empty);
-            value = unversioned.Length == value.Length
-                ? KnownRenovatePrefixRegex().Replace(value, string.Empty)
-                : unversioned;
-        }
-
-        value = value.Trim('-', '/', ' ');
-
+        var value = name.Trim('-', '/', ' ');
         return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
@@ -169,11 +166,17 @@ public sealed partial class DependencyNameDetector
     [GeneratedRegex("^renovate/(?<dependency>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RenovateBranchRegex();
 
-    [GeneratedRegex("^(major|minor|patch|digest|pin)-", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex KnownRenovatePrefixRegex();
+    // The update type Renovate puts in front of a group's slug, "major-<N>-" included.
+    [GeneratedRegex("^(?:major(?:-\\d+)?|minor|patch|digest|pin)-", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RenovateUpdateTypeRegex();
 
     [GeneratedRegex("-(?:v?\\d+(?:\\.\\d+)*(?:[.-][a-z0-9]+)?|v?\\d+x|\\d+\\.x|latest)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex VersionSuffixRegex();
+    private static partial Regex DependabotVersionSuffixRegex();
+
+    // As Dependabot's, less a bare number: Renovate writes a version with a dot ("-2.x"), and a
+    // trailing bare number belongs to a group's slug ("widget-2").
+    [GeneratedRegex("-(?:v?\\d+(?:\\.\\d+)*\\.(?:\\d+|x)(?:[.-][a-z0-9]+)?|v?\\d+x|latest)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RenovateVersionSuffixRegex();
 
     [GeneratedRegex("(?:update|upgrade) (?:dependency )?(?<dependency>@?[a-z0-9][a-z0-9._/@-]+) (?:to|from)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex UpdateDependencyTitleRegex();
