@@ -229,7 +229,7 @@ public sealed class PullRequestReportServiceTests
     [Fact]
     public async Task Each_fetched_status_is_written_once_with_the_ttl_its_verdict_earns()
     {
-        // The write after the factory is the only thing that gives a settled PR its six hours, and
+        // The factory's own L2 write is the only thing that gives a settled PR its six hours, and
         // the only place zero checks is kept short; deleting or inverting it used to leave every
         // test green. The factory result itself must stay out of L2: HybridCache writes it there in
         // the background, racing the TTL write.
@@ -271,6 +271,59 @@ public sealed class PullRequestReportServiceTests
 
         Assert.Equal(4, gitHub.StatusCallCount);
         Assert.Equal(4, recorder.SetCalls.Count(static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_fetch_shared_with_a_caller_that_cancelled_still_writes_its_ttl()
+    {
+        // HybridCache runs one fetch per key for every caller waiting on it, and the fetch outlives
+        // the caller that started it. That caller cancelling must not cost the others the durable
+        // write: once L1 expired, reads would fall back to whatever L2 held before, a passing entry
+        // the current checks no longer support included.
+        var fetchStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gitHub = new FakeGitHubGraphQlClient
+        {
+            ListingFactory = (_, _) => Task.FromResult(new GitHubOpenPullRequestsResult(
+                [TestPullRequests.Create(number: 1)],
+                Truncated: false)),
+            StatusFactory = static _ => OneCheck("COMPLETED", "SUCCESS"),
+            StatusGate = () =>
+            {
+                fetchStarted.TrySetResult();
+                return release.Task;
+            },
+        };
+        RecordingHybridCache? recorder = null;
+        var service = CreateService(gitHub, decorateCache: inner => recorder = new RecordingHybridCache(inner));
+        using var cts = new CancellationTokenSource();
+
+        var starter = service.GetOpenPullRequestsAsync(null, refresh: false, cts.Token);
+        await fetchStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var joiner = service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
+        Assert.True(
+            SpinWait.SpinUntil(
+                () => recorder!.GetOrCreateCalls.Count(static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal)) == 2,
+                TimeSpan.FromSeconds(10)),
+            "The second caller never joined the status fetch in flight.");
+
+        await cts.CancelAsync();
+        release.SetResult();
+        await joiner;
+
+        // Observe the cancelled caller so its outcome cannot surface later as an unobserved
+        // exception. It is deliberately not asserted; this test is about the write.
+        try
+        {
+            await starter;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        Assert.Equal(1, gitHub.StatusCallCount);
+        var write = Assert.Single(recorder!.SetCalls, static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal));
+        Assert.Equal(StatusCacheTtl.Settled, write.Options?.Expiration);
     }
 
     [Fact]
@@ -468,6 +521,12 @@ public sealed class PullRequestReportServiceTests
         public Func<GitHubPullRequest, GitHubPullRequestStatusDetails> StatusFactory { get; set; } =
             static _ => NoChecks;
 
+        /// <summary>
+        /// Awaited inside every status fetch before it returns. A test holds a fetch in flight with
+        /// it to line up the callers that share one fetch; the default lets each fetch finish at once.
+        /// </summary>
+        public Func<Task> StatusGate { get; init; } = static () => Task.CompletedTask;
+
         public int ListingCallCount => _listingCallCount;
 
         public int StatusCallCount => _statusCallCount;
@@ -478,19 +537,19 @@ public sealed class PullRequestReportServiceTests
             return ListingFactory(owner, cancellationToken);
         }
 
-        public Task<GitHubPullRequestStatusDetails> GetPullRequestStatusDetailsAsync(
+        public async Task<GitHubPullRequestStatusDetails> GetPullRequestStatusDetailsAsync(
             GitHubPullRequest pullRequest,
             CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _statusCallCount);
+            await StatusGate();
 
             if (FailingPullRequestNumbers.Contains(pullRequest.Number))
             {
-                return Task.FromException<GitHubPullRequestStatusDetails>(
-                    new GitHubQueryException("GitHub GraphQL query failed with HTTP 502."));
+                throw new GitHubQueryException("GitHub GraphQL query failed with HTTP 502.");
             }
 
-            return Task.FromResult(StatusFactory(pullRequest));
+            return StatusFactory(pullRequest);
         }
     }
 
@@ -500,7 +559,8 @@ public sealed class PullRequestReportServiceTests
     /// <remarks>
     /// The TTL the service picks is only observable as the options it passes. Reading it back
     /// from the durable tier would race HybridCache's background writes, so the decision is
-    /// asserted where it is made.
+    /// asserted where it is made. A GetOrCreateAsync call is recorded once the inner call has
+    /// returned, by which point a caller of a key already in flight has joined that fetch.
     /// </remarks>
     private sealed class RecordingHybridCache(HybridCache inner) : HybridCache
     {
@@ -516,8 +576,9 @@ public sealed class PullRequestReportServiceTests
             IEnumerable<string>? tags = null,
             CancellationToken cancellationToken = default)
         {
+            var pending = inner.GetOrCreateAsync(key, state, factory, options, tags, cancellationToken);
             GetOrCreateCalls.Enqueue((key, options));
-            return inner.GetOrCreateAsync(key, state, factory, options, tags, cancellationToken);
+            return pending;
         }
 
         public override ValueTask SetAsync<T>(
