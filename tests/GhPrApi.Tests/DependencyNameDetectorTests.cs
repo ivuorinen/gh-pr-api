@@ -39,6 +39,23 @@ public sealed class DependencyNameDetectorTests
         Assert.Equal("high", result.Confidence);
     }
 
+    // A title names the dependency exactly, so nothing a branch name needs stripped comes off it:
+    // not a trailing "-<digits>", not a Renovate update-type prefix, not an underscore.
+    [Theory]
+    [InlineData("dependabot/npm_and_yarn/crc-32-1.2.2", "Bump crc-32 from 1.2.1 to 1.2.2", "crc-32")]
+    [InlineData("dependabot/npm_and_yarn/@acme/widget-2-1.1.0", "Bump @acme/widget-2 from 1.0.0 to 1.1.0", "@acme/widget-2")]
+    [InlineData("dependabot/npm_and_yarn/pin-utils-0.1.1", "Bump pin-utils from 0.1.0 to 0.1.1", "pin-utils")]
+    [InlineData("dependabot/pip/typing_extensions-4.12.0", "Bump typing_extensions from 4.11.0 to 4.12.0", "typing_extensions")]
+    [InlineData("deps/crc-32", "Update dependency crc-32 to v2", "crc-32")]
+    public void Detect_keeps_a_dependency_named_in_the_title_whole(string branch, string title, string expected)
+    {
+        var pr = TestPullRequests.Create(title: title, authorLogin: "dependabot", authorType: "Bot", headRefName: branch);
+
+        var result = _detector.Detect(pr, isRobot: true);
+
+        Assert.Equal(expected, result.Name);
+    }
+
     // A title that does not name the dependency leaves the branch; its directory has to go.
     [Theory]
     [InlineData("dependabot/nuget/src/GhPrApi/Microsoft.Data.Sqlite-11.0.0", "Microsoft.Data.Sqlite")]

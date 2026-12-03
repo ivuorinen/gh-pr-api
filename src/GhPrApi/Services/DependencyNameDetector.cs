@@ -103,10 +103,18 @@ public sealed partial class DependencyNameDetector
         return null;
     }
 
+    /// <summary>
+    /// The dependency a title names, exactly as the title names it.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="NormalizeDependencyCandidate"/> is for branch names: the version suffix and
+    /// Renovate update-type prefix it strips are part of a branch, not of a name. Applied to a
+    /// title it cut "crc-32" to "crc" and "pin-utils" to "utils".
+    /// </remarks>
     private static string? MatchDependency(Regex regex, string text)
     {
         var match = regex.Match(text);
-        return match.Success ? NormalizeDependencyCandidate(match.Groups["dependency"].Value) : null;
+        return match.Success ? match.Groups["dependency"].Value : null;
     }
 
     private static string? NormalizeDependencyCandidate(string candidate)
