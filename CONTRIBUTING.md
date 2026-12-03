@@ -29,9 +29,11 @@ CI starts the built image before it publishes anything, because the unit tests r
 ```bash
 docker build -t gh-pr-api:local .
 docker run --rm -d --name gh-pr-api-local -e GitHub__Token=dummy -p 8080:8080 gh-pr-api:local
-curl -fsS http://localhost:8080/health/live
+curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://localhost:8080/health/live
 docker rm -f gh-pr-api-local
 ```
+
+`docker run -d` returns before the app listens, so `curl` retries for up to 30 seconds, as CI does. `--retry-all-errors` is the flag that covers it: until the app listens, Docker's port proxy accepts the connection and resets it, which `--retry-connrefused` does not retry.
 
 ## Dependencies
 
