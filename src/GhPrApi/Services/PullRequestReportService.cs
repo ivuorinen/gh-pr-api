@@ -150,15 +150,32 @@ public sealed class PullRequestReportService
         var pendingTtl = TimeSpan.FromSeconds(_options.CurrentValue.StatusCacheTtlSeconds);
         var key = $"status:v1:{pullRequest.RepositoryNameWithOwner}#{pullRequest.Number}@{pullRequest.HeadRefOid}";
 
-        // HybridCache fixes entry options before the factory runs, so the TTL cannot depend on
-        // what was fetched. The factory result therefore goes to L1 only, with the pending TTL,
-        // and the factory writes L2 itself once the verdict is known, with the TTL it earns: no
-        // writes on a hit. The write sits inside the factory because one fetch serves every
-        // caller of the key and outlives the caller that started it; written after
-        // GetOrCreateAsync, it was lost whenever that caller cancelled, and L2 kept its previous
-        // entry, a passing one included. GetOrCreateAsync must not write L2 either: it does so in
-        // the background after releasing its callers, racing this write, so the durable tier
-        // could keep the short TTL of a settled entry.
+        // A read first: L1, then L2, which refills L1 for at most the pending TTL. It never runs
+        // a fetch (DisableUnderlyingData), caches nothing on a miss and returns null. Refresh
+        // flags skip both reads, so ?refresh=true always misses here.
+        var cached = await _cache.GetOrCreateAsync<GitHubPullRequestStatusDetails?>(
+            key,
+            static _ => ValueTask.FromResult<GitHubPullRequestStatusDetails?>(null),
+            new HybridCacheEntryOptions
+            {
+                Expiration = pendingTtl,
+                Flags = flags | HybridCacheEntryFlags.DisableUnderlyingData,
+            },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (cached is not null)
+        {
+            return cached;
+        }
+
+        // On a miss, one fetch shared by every caller of the key. HybridCache fixes entry options
+        // before the factory runs, so the TTL cannot depend on what was fetched: GetOrCreateAsync
+        // writes neither tier, and the factory writes both once the verdict is known, with the
+        // TTL it earns. Each tier HybridCache wrote itself went wrong: its L1 write replaced the
+        // settled entry with the pending TTL, which left L1 alone holding it for that long when
+        // the durable tier is the MemoryDistributedCache fallback HybridCache ignores, and its L2
+        // write ran in the background after releasing the callers, racing this one. The write sits
+        // inside the factory because the fetch outlives the caller that started it: written after
+        // GetOrCreateAsync, it was lost whenever that caller cancelled.
         return await _cache.GetOrCreateAsync(
             key,
             (Service: this, PullRequest: pullRequest, Key: key, PendingTtl: pendingTtl),
@@ -171,11 +188,7 @@ public sealed class PullRequestReportService
                 await state.Service._cache.SetAsync(
                     state.Key,
                     details,
-                    new HybridCacheEntryOptions
-                    {
-                        Expiration = state.Service.TtlFor(details, state.PendingTtl),
-                        Flags = HybridCacheEntryFlags.DisableLocalCacheWrite,
-                    },
+                    new HybridCacheEntryOptions { Expiration = state.Service.TtlFor(details, state.PendingTtl) },
                     cancellationToken: token).ConfigureAwait(false);
 
                 return details;
@@ -183,7 +196,9 @@ public sealed class PullRequestReportService
             new HybridCacheEntryOptions
             {
                 Expiration = pendingTtl,
-                Flags = flags | HybridCacheEntryFlags.DisableDistributedCacheWrite,
+                Flags = flags
+                    | HybridCacheEntryFlags.DisableLocalCacheWrite
+                    | HybridCacheEntryFlags.DisableDistributedCacheWrite,
             },
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }

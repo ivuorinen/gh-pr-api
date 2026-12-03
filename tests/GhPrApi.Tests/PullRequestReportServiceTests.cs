@@ -8,6 +8,7 @@ using GhPrApi.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Hybrid;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -229,10 +230,10 @@ public sealed class PullRequestReportServiceTests
     [Fact]
     public async Task Each_fetched_status_is_written_once_with_the_ttl_its_verdict_earns()
     {
-        // The factory's own L2 write is the only thing that gives a settled PR its six hours, and
-        // the only place zero checks is kept short; deleting or inverting it used to leave every
-        // test green. The factory result itself must stay out of L2: HybridCache writes it there in
-        // the background, racing the TTL write.
+        // The factory's own write is the only thing that gives a settled PR its six hours, and the
+        // only place zero checks is kept short; deleting or inverting it used to leave every test
+        // green. HybridCache must write neither tier itself: its L1 write would replace the earned
+        // TTL with the pending one, and its L2 write runs in the background, racing the TTL write.
         var gitHub = new FakeGitHubGraphQlClient
         {
             ListingFactory = (_, _) => Task.FromResult(new GitHubOpenPullRequestsResult(
@@ -261,10 +262,14 @@ public sealed class PullRequestReportServiceTests
         Assert.Equal(TimeSpan.FromSeconds(60), expirations[2]);
         Assert.Equal(TimeSpan.FromSeconds(30), expirations[3]);
         Assert.Equal(TimeSpan.FromSeconds(30), expirations[4]);
+        // Every status call is either the read, which runs no fetch, or the fetch, whose result
+        // HybridCache writes to neither tier.
         Assert.All(
             recorder.GetOrCreateCalls.Where(static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal)),
             static call => Assert.True(
-                call.Options!.Flags!.Value.HasFlag(HybridCacheEntryFlags.DisableDistributedCacheWrite)));
+                call.Options!.Flags!.Value.HasFlag(HybridCacheEntryFlags.DisableUnderlyingData)
+                || call.Options.Flags.Value.HasFlag(
+                    HybridCacheEntryFlags.DisableLocalCacheWrite | HybridCacheEntryFlags.DisableDistributedCacheWrite)));
 
         // A hit inside the window neither calls GitHub nor writes the entry again.
         await service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
@@ -303,7 +308,9 @@ public sealed class PullRequestReportServiceTests
         var joiner = service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
         Assert.True(
             SpinWait.SpinUntil(
-                () => recorder!.GetOrCreateCalls.Count(static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal)) == 2,
+                () => recorder!.GetOrCreateCalls.Count(static call =>
+                    call.Key.StartsWith("status:v1:", StringComparison.Ordinal)
+                    && !call.Options!.Flags!.Value.HasFlag(HybridCacheEntryFlags.DisableUnderlyingData)) == 2,
                 TimeSpan.FromSeconds(10)),
             "The second caller never joined the status fetch in flight.");
 
@@ -374,6 +381,28 @@ public sealed class PullRequestReportServiceTests
         Assert.Equal(NormalizedValues.Ci.Passing, ItemNumbered(before, 1).Ci);
         Assert.Equal(NormalizedValues.Ci.Failing, ItemNumbered(after, 1).Ci);
         Assert.Equal(2, gitHub.StatusCallCount);
+    }
+
+    [Fact]
+    public async Task A_settled_status_outlives_the_pending_ttl_without_a_durable_tier()
+    {
+        // Program.cs falls back to MemoryDistributedCache when the SQLite file cannot be opened,
+        // and HybridCache ignores that backend, so L1 is the only tier. A settled verdict written
+        // to L2 alone was then kept for the pending TTL only, and every unchanged settled PR was
+        // fetched from GitHub again once that ran out. One-second pending TTL, as above.
+        var gitHub = new FakeGitHubGraphQlClient
+        {
+            ListingFactory = (_, _) => Task.FromResult(new GitHubOpenPullRequestsResult(
+                [TestPullRequests.Create(number: 1)], Truncated: false)),
+            StatusFactory = static _ => OneCheck("COMPLETED", "SUCCESS"),
+        };
+        var service = CreateService(gitHub, statusCacheTtlSeconds: 1, memoryFallback: true);
+
+        await service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromMilliseconds(1500), TestContext.Current.CancellationToken);
+        await service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, gitHub.StatusCallCount);
     }
 
     [Fact]
@@ -473,7 +502,8 @@ public sealed class PullRequestReportServiceTests
         int cacheTtlSeconds = 300,
         string? cachePath = null,
         int statusCacheTtlSeconds = 30,
-        Func<HybridCache, HybridCache>? decorateCache = null)
+        Func<HybridCache, HybridCache>? decorateCache = null,
+        bool memoryFallback = false)
     {
         var services = new ServiceCollection();
 
@@ -481,6 +511,13 @@ public sealed class PullRequestReportServiceTests
         {
             services.AddSingleton<IDistributedCache>(
                 new SqliteDistributedCache(cachePath, TimeProvider.System));
+        }
+
+        // The durable tier Program.cs registers when the SQLite file cannot be opened.
+        if (memoryFallback)
+        {
+            services.AddSingleton<IDistributedCache>(new MemoryDistributedCache(
+                Microsoft.Extensions.Options.Options.Create(new MemoryDistributedCacheOptions())));
         }
 
         services.AddHybridCache();
