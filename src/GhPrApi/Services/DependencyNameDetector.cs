@@ -82,13 +82,13 @@ public sealed partial class DependencyNameDetector
             var dependency = keepsOwner
                 ? $"{segments[^2]}/{segments[^1]}"
                 : segments[^1];
-            return NormalizeDependencyCandidate(dependency);
+            return NormalizeDependencyCandidate(dependency, fromBranch: true);
         }
 
         var renovateMatch = RenovateBranchRegex().Match(normalized);
         if (renovateMatch.Success)
         {
-            return NormalizeDependencyCandidate(renovateMatch.Groups["dependency"].Value);
+            return NormalizeDependencyCandidate(renovateMatch.Groups["dependency"].Value, fromBranch: true);
         }
 
         return null;
@@ -108,21 +108,27 @@ public sealed partial class DependencyNameDetector
         return null;
     }
 
-    /// <summary>
-    /// The dependency a title names, exactly as the title names it.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="NormalizeDependencyCandidate"/> is for branch names: the version suffix and
-    /// Renovate update-type prefix it strips are part of a branch, not of a name. Applied to a
-    /// title it cut "crc-32" to "crc" and "pin-utils" to "utils".
-    /// </remarks>
     private static string? MatchDependency(Regex regex, string text)
     {
         var match = regex.Match(text);
-        return match.Success ? match.Groups["dependency"].Value : null;
+        return match.Success
+            ? NormalizeDependencyCandidate(match.Groups["dependency"].Value, fromBranch: false)
+            : null;
     }
 
-    private static string? NormalizeDependencyCandidate(string candidate)
+    /// <summary>
+    /// The name a branch or a title gives, spelled the same way for both, so that one dependency
+    /// reads alike from a Dependabot title and from a Renovate branch and its updates share a
+    /// group.
+    /// </summary>
+    /// <param name="candidate">The name as the branch or title gives it.</param>
+    /// <param name="fromBranch">
+    /// True for a branch name, which can open with a Renovate update type and ends in the version
+    /// it updates to; both come off. False for a name taken from a title, which carries neither:
+    /// stripping them there read "crc-32" as "crc", "@acme/widget-2" as "@acme/widget" and
+    /// "pin-utils" as "utils".
+    /// </param>
+    private static string? NormalizeDependencyCandidate(string candidate, bool fromBranch)
     {
         var value = candidate.Trim().Trim('`', '\'', '"');
         if (string.IsNullOrWhiteSpace(value))
@@ -132,8 +138,12 @@ public sealed partial class DependencyNameDetector
 
         value = value.Replace("%2f", "/", StringComparison.OrdinalIgnoreCase);
         value = value.Replace("_", "-", StringComparison.Ordinal);
-        value = KnownRenovatePrefixRegex().Replace(value, string.Empty);
-        value = VersionSuffixRegex().Replace(value, string.Empty);
+        if (fromBranch)
+        {
+            value = KnownRenovatePrefixRegex().Replace(value, string.Empty);
+            value = VersionSuffixRegex().Replace(value, string.Empty);
+        }
+
         value = value.Trim('-', '/', ' ');
 
         return string.IsNullOrWhiteSpace(value) ? null : value;
