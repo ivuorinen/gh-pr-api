@@ -125,19 +125,16 @@ jobs:
           cache-from: type=gha
 
       # A dummy token is enough: liveness does not call GitHub, and options validation only
-      # requires a token to be present. --max-time bounds each probe: a container that accepts
-      # the connection and never answers would otherwise hold the job until its timeout.
+      # requires a token to be present. The probe is the command CONTRIBUTING.md documents and
+      # explains flag by flag; a change to one belongs in the other.
       - name: Start image and probe liveness
         run: |
           docker run -d --name smoke -e GitHub__Token=dummy -p 8080:8080 gh-pr-api:smoke
-          for _ in $(seq 1 30); do
-            if curl -fsS --max-time 5 http://localhost:8080/health/live; then
-              exit 0
-            fi
-            sleep 1
-          done
-          docker logs smoke
-          exit 1
+          if ! curl -fsS --max-time 5 --retry 30 --retry-delay 1 --retry-max-time 30 \
+            --retry-all-errors http://localhost:8080/health/live; then
+            docker logs smoke
+            exit 1
+          fi
 
   publish:
     name: Build and publish image
