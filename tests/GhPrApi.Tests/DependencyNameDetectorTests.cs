@@ -63,6 +63,7 @@ public sealed class DependencyNameDetectorTests
     [Theory]
     [InlineData("dependabot/pip/typing_extensions-4.12.0", "Bump typing_extensions from 4.11.0 to 4.12.0", "renovate/typing_extensions-4.x")]
     [InlineData("dependabot/npm_and_yarn/crc-32-1.2.2", "Bump crc-32 from 1.2.1 to 1.2.2", "renovate/crc-32-1.x")]
+    [InlineData("dependabot/npm_and_yarn/pin-utils-0.1.1", "Bump pin-utils from 0.1.0 to 0.1.1", "renovate/pin-utils-0.x")]
     public void Detect_names_a_dependency_alike_from_a_dependabot_title_and_a_renovate_branch(
         string dependabotBranch,
         string dependabotTitle,
@@ -72,6 +73,25 @@ public sealed class DependencyNameDetectorTests
         var renovate = TestPullRequests.Create(title: "chore(deps): update dependency", authorLogin: "renovate", authorType: "Bot", headRefName: renovateBranch);
 
         Assert.Equal(_detector.Detect(renovate, isRobot: true).Name, _detector.Detect(dependabot, isRobot: true).Name);
+    }
+
+    // Renovate puts the update type in front of a group's slug only, and a group's branch carries
+    // no version; a single dependency's branch always ends in one. The prefix comes off the former,
+    // so a group's major and minor updates share a name, and stays on the latter, where it belongs
+    // to the dependency.
+    [Theory]
+    [InlineData("renovate/major-react-monorepo", "react-monorepo")]
+    [InlineData("renovate/patch-react-monorepo", "react-monorepo")]
+    [InlineData("renovate/react-monorepo", "react-monorepo")]
+    [InlineData("renovate/pin-utils-0.x", "pin-utils")]
+    [InlineData("renovate/major-utils-2.x", "major-utils")]
+    public void Detect_strips_the_update_type_from_a_renovate_group_branch_only(string branch, string expected)
+    {
+        var pr = TestPullRequests.Create(title: "chore(deps): update", authorLogin: "renovate", authorType: "Bot", headRefName: branch);
+
+        var result = _detector.Detect(pr, isRobot: true);
+
+        Assert.Equal(expected, result.Name);
     }
 
     // A title that does not name the dependency leaves the branch; its directory has to go.

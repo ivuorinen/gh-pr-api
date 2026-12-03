@@ -123,10 +123,11 @@ public sealed partial class DependencyNameDetector
     /// </summary>
     /// <param name="candidate">The name as the branch or title gives it.</param>
     /// <param name="fromBranch">
-    /// True for a branch name, which can open with a Renovate update type and ends in the version
-    /// it updates to; both come off. False for a name taken from a title, which carries neither:
-    /// stripping them there read "crc-32" as "crc", "@acme/widget-2" as "@acme/widget" and
-    /// "pin-utils" as "utils".
+    /// True for a branch name. A single dependency's branch ends in the version it updates to,
+    /// which comes off. A Renovate group's branch carries no version, and Renovate puts the update
+    /// type in front of the group's slug ("major-react-monorepo"), which comes off instead. False
+    /// for a name taken from a title, which carries neither: stripping them there read "crc-32" as
+    /// "crc", "@acme/widget-2" as "@acme/widget" and "pin-utils" as "utils".
     /// </param>
     private static string? NormalizeDependencyCandidate(string candidate, bool fromBranch)
     {
@@ -140,8 +141,12 @@ public sealed partial class DependencyNameDetector
         value = value.Replace("_", "-", StringComparison.Ordinal);
         if (fromBranch)
         {
-            value = KnownRenovatePrefixRegex().Replace(value, string.Empty);
-            value = VersionSuffixRegex().Replace(value, string.Empty);
+            // Only one of the two applies: stripping the update type from a versioned branch
+            // read the dependency "pin-utils" as "utils".
+            var unversioned = VersionSuffixRegex().Replace(value, string.Empty);
+            value = unversioned.Length == value.Length
+                ? KnownRenovatePrefixRegex().Replace(value, string.Empty)
+                : unversioned;
         }
 
         value = value.Trim('-', '/', ' ');
