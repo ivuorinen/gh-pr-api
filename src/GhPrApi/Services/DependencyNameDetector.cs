@@ -71,10 +71,15 @@ public sealed partial class DependencyNameDetector
         {
             // dependabot/<ecosystem>/<directory>/<dependency>-<version>, the directory present
             // only for a manifest outside the root. Keep the last segment, plus its npm scope
-            // ("@types/node"). An owner/name dependency such as a GitHub Action loses its owner
-            // here, which is why Detect reads Dependabot's title first.
+            // ("@types/node") or, for a GitHub Action, which is always owner/name, its owner
+            // ("actions/checkout"). Another ecosystem's owner/name dependency, such as a Go module
+            // or a Docker image in a namespace, cannot be told from a directory and loses its
+            // owner here, which is why Detect reads Dependabot's title first.
             var segments = dependabotMatch.Groups["dependency"].Value.Split('/');
-            var dependency = segments.Length > 1 && segments[^2].StartsWith('@')
+            var keepsOwner = segments.Length > 1
+                && (segments[^2].StartsWith('@')
+                    || dependabotMatch.Groups["ecosystem"].Value.Equals("github_actions", StringComparison.OrdinalIgnoreCase));
+            var dependency = keepsOwner
                 ? $"{segments[^2]}/{segments[^1]}"
                 : segments[^1];
             return NormalizeDependencyCandidate(dependency);
@@ -134,7 +139,7 @@ public sealed partial class DependencyNameDetector
         return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
-    [GeneratedRegex("^dependabot/[^/]+/(?<dependency>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^dependabot/(?<ecosystem>[^/]+)/(?<dependency>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DependabotBranchRegex();
 
     // Dependabot's branch for a PR that updates several dependencies ends in multi-<hash>.

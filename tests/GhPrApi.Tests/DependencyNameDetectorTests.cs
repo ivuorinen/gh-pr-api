@@ -61,6 +61,8 @@ public sealed class DependencyNameDetectorTests
     [InlineData("dependabot/nuget/src/GhPrApi/Microsoft.Data.Sqlite-11.0.0", "Microsoft.Data.Sqlite")]
     [InlineData("dependabot/npm_and_yarn/frontend/@types/node-20.1.0", "@types/node")]
     [InlineData("dependabot/npm_and_yarn/@types/node-20.1.0", "@types/node")]
+    [InlineData("dependabot/github_actions/actions/checkout-5", "actions/checkout")]
+    [InlineData("dependabot/github_actions/.github/actions/setup/actions/checkout-5", "actions/checkout")]
     public void Detect_strips_the_manifest_directory_from_a_dependabot_branch(string branch, string expected)
     {
         var pr = TestPullRequests.Create(title: "chore(deps): dependency update", authorLogin: "dependabot", authorType: "Bot", headRefName: branch);
