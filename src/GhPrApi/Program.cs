@@ -111,7 +111,7 @@ builder.Services.AddRateLimiter(options =>
     // The limiter is shared by all callers, so a client retrying blind spends everyone else's
     // permits. FixedWindowRateLimiter already knows when the window reopens; pass it on so one
     // wait replaces a retry storm.
-    options.OnRejected = (context, _) =>
+    options.OnRejected = async (context, _) =>
     {
         if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
         {
@@ -119,7 +119,13 @@ builder.Services.AddRateLimiter(options =>
                 ((int)retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
         }
 
-        return ValueTask.CompletedTask;
+        // The limiter writes no body, and the OpenAPI document declares Problem Details for the
+        // 429. Results.Problem writes it as JSON even when the ProblemDetails writer declines a
+        // text-only Accept, the same as the 400 and 503 responses; status-code pages fell back
+        // to text/plain there.
+        await Results.Problem(statusCode: StatusCodes.Status429TooManyRequests)
+            .ExecuteAsync(context.HttpContext)
+            .ConfigureAwait(false);
     };
 
     // Two budgets, not one. A cached read is cheap; ?refresh=true bypasses every tier and costs
@@ -147,10 +153,6 @@ builder.Services.AddRateLimiter(options =>
 var app = builder.Build();
 
 app.UseExceptionHandler();
-// AddProblemDetails registers the ProblemDetails writer but attaches it to nothing. Status-code
-// pages is what gives an empty-bodied error -- the rate limiter's 429 above all -- the
-// problem+json body the OpenAPI document declares; it has to wrap UseRateLimiter to see it.
-app.UseStatusCodePages();
 app.UseRateLimiter();
 
 app.MapOpenApi("/openapi/v1.json");

@@ -276,11 +276,18 @@ public sealed class EndpointTests : IDisposable
         Assert.False(body?.GitHubReachable);
     }
 
-    [Fact]
-    public async Task Eleventh_request_inside_one_window_is_rate_limited()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("text/markdown")]
+    [InlineData("text/html")]
+    public async Task Eleventh_request_inside_one_window_is_rate_limited(string? accept)
     {
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
+        if (accept is not null)
+        {
+            client.DefaultRequestHeaders.Accept.ParseAdd(accept);
+        }
 
         for (var i = 0; i < 10; i++)
         {
@@ -296,9 +303,12 @@ public sealed class EndpointTests : IDisposable
         // of everyone else. Retry-After turns that storm into a single wait.
         Assert.NotNull(rejected.Headers.RetryAfter);
 
-        // The OpenAPI document declares a ProblemDetails body for the 429; the limiter itself
-        // writes none, so this holds only while status-code pages wraps it.
+        // The OpenAPI document declares a ProblemDetails body for the 429, whatever the caller
+        // accepts: the 400 and 503 Problem Details ignore Accept too. The limiter itself writes
+        // no body, and the ProblemDetails writer declines a text-only Accept.
         Assert.Equal("application/problem+json", rejected.Content.Headers.ContentType?.MediaType);
+        var problem = await rejected.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+        Assert.Equal(429, problem.GetProperty("status").GetInt32());
     }
 
     [Fact]
