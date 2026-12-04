@@ -93,9 +93,27 @@ public sealed class DependencyNameDetectorTests
     [InlineData("renovate/pin-utils-0.x", "pin-utils")]
     [InlineData("renovate/major-utils-2.x", "major-utils")]
     [InlineData("renovate/eslint-10.0.0", "eslint")]
+    [InlineData("renovate/actions-checkout-digest", "actions-checkout")]
+    [InlineData("renovate/lodash-rollback", "lodash")]
+    [InlineData("renovate/request-replacement", "request")]
     public void Detect_tells_a_renovate_group_branch_from_a_single_dependency_one(string branch, string expected)
     {
         var pr = TestPullRequests.Create() with { Title = "chore(deps): update", Author = new("renovate", "Bot"), HeadRefName = branch };
+
+        var result = _detector.Detect(pr, isRobot: true);
+
+        Assert.Equal(expected, result.Name);
+    }
+
+    // A Docker digest update's branch ends in the tag as written, which only its title tells
+    // from a group's trailing number.
+    [Theory]
+    [InlineData("renovate/node-20", "chore(deps): update node:20 docker digest to 5c2c5e1", "node")]
+    [InlineData("renovate/node-20-alpine", "Update node:20-alpine Docker digest to 5c2c5e1", "node")]
+    [InlineData("renovate/widget-2", "chore(deps): update node:20 docker digest to 5c2c5e1", "widget-2")]
+    public void Detect_takes_the_tag_named_in_a_renovate_docker_digest_title_off_its_branch(string branch, string title, string expected)
+    {
+        var pr = TestPullRequests.Create() with { Title = title, Author = new("renovate", "Bot"), HeadRefName = branch };
 
         var result = _detector.Detect(pr, isRobot: true);
 
