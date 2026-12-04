@@ -30,6 +30,7 @@ public sealed class DependencyNameDetectorTests
     [Theory]
     [InlineData("dependabot/nuget/src/GhPrApi/Microsoft.Data.Sqlite-11.0.0", "chore: Bump Microsoft.Data.Sqlite from 10.0.10 to 11.0.0", "Microsoft.Data.Sqlite")]
     [InlineData("dependabot/nuget/src/GhPrApi/Microsoft.Extensions.Caching.Hybrid-11.0.1", "chore: Bump Microsoft.Extensions.Caching.Hybrid from 10.8.0 to 11.0.1", "Microsoft.Extensions.Caching.Hybrid")]
+    [InlineData("dependabot/github_actions/acme/multi-5", "Bump acme/multi from 4 to 5", "acme/multi")]
     public void Detect_reads_dependabot_dependency_from_title_not_manifest_directory(string branch, string title, string expected)
     {
         var pr = TestPullRequests.Create() with { Title = title, Author = new("dependabot", "Bot"), HeadRefName = branch };
@@ -111,6 +112,7 @@ public sealed class DependencyNameDetectorTests
     [InlineData("dependabot/go_modules/tools/github.com/foo/bar-1.2.3", "github.com/foo/bar")]
     [InlineData("dependabot/go_modules/golang.org/x/net-0.17.0", "golang.org/x/net")]
     [InlineData("dependabot/go_modules/.config/lint/github.com/foo/bar/v2-2.0.1", "github.com/foo/bar/v2")]
+    [InlineData("dependabot/github_actions/acme/multi-5", "acme/multi")]
     public void Detect_strips_the_manifest_directory_from_a_dependabot_branch(string branch, string expected)
     {
         var pr = TestPullRequests.Create() with { Title = "chore(deps): dependency update", Author = new("dependabot", "Bot"), HeadRefName = branch };

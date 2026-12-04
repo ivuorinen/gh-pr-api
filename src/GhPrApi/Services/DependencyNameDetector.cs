@@ -175,8 +175,11 @@ public sealed partial class DependencyNameDetector
     [GeneratedRegex("^dependabot/(?<ecosystem>[^/]+)/(?<dependency>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DependabotBranchRegex();
 
-    // Dependabot's branch for a PR that updates several dependencies ends in multi-<hash>.
-    [GeneratedRegex("^dependabot/.+/multi-[0-9a-f]+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // Dependabot's branch for a PR that updates several dependencies ends in multi-<digest>, the
+    // first 10 hex digits of an MD5 over the dependencies. Exactly 10, so a single dependency
+    // named multi at a short version ("acme/multi-5") is not read as several; only one whose
+    // version is itself 10 hex digits still is.
+    [GeneratedRegex("^dependabot/.+/multi-[0-9a-f]{10}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DependabotMultiBranchRegex();
 
     // Dependabot's titles for several dependencies: "Bump a and b", "Bump a, b and c", and a
