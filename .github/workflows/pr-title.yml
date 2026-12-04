@@ -1,10 +1,12 @@
+---
 name: PR title
 
-# Squash merges use the PR title as the commit subject, so the title is what lands in history;
-# two untyped ones (#16, #17) already have. A separate workflow, not a ci.yml job, because the
-# check has to re-run when only the title is edited, and adding `edited` to CI's triggers would
-# rebuild and retest on every description edit.
-on:
+# Squash merges use the PR title as the commit subject, so the title is what
+# lands in history; two untyped ones (#16, #17) already have. A separate
+# workflow, not a ci.yml job, because the check has to re-run when only the
+# title is edited, and adding `edited` to CI's triggers would rebuild and
+# retest on every description edit.
+"on":
   pull_request:
     types:
       - opened
@@ -20,12 +22,13 @@ jobs:
     name: Conventional Commits title
     runs-on: ubuntu-latest
     permissions:
-      pull-requests: read # the action reads the PR's current title through the API
+      # The action reads the PR's current title through the API.
+      pull-requests: read
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
     steps:
       - name: Validate PR title
-        uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+        uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5  # v6.1.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
