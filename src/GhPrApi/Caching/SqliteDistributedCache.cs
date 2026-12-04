@@ -170,6 +170,7 @@ public sealed class SqliteDistributedCache : IDistributedCache
     Task IDistributedCache.RefreshAsync(string key, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        Refresh(key);
         return Task.CompletedTask;
     }
 
