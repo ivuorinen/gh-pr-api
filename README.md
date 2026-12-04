@@ -244,9 +244,11 @@ is cached for 6 hours. All-green means at least one check, all of them green: a
 pull request with no checks yet keeps the 30s TTL, because its first check may
 be seconds from registering.
 
-The consequence is that a refresh only re-queries what can actually have
-changed, and a failure part-way through keeps everything that already succeeded
-— a retry fetches only the missing pieces instead of starting over.
+The consequence is that once entries expire, the next request re-queries only
+what can actually have changed, and a failure part-way through keeps everything
+that already succeeded — a retry fetches only the missing pieces instead of
+starting over. `?refresh=true` is the exception: it skips every cached read and
+re-queries everything.
 
 The second tier is a SQLite file at `GitHub:CachePath`, so cached work survives
 a restart or redeploy. If that path is not writable the service logs a warning
