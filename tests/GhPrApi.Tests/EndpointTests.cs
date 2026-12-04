@@ -406,6 +406,9 @@ public sealed class EndpointTests : IDisposable
 
         public Task<GitHubOpenPullRequestsResult> GetOpenPullRequestsAsync(string owner, CancellationToken cancellationToken)
         {
+            // The endpoint resolves the owner before the client sees it, as the real client needs.
+            ArgumentException.ThrowIfNullOrWhiteSpace(owner);
+            cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref _callCount);
 
             return Throws
@@ -415,6 +418,8 @@ public sealed class EndpointTests : IDisposable
 
         public Task<GitHubPullRequestStatusDetails> GetPullRequestStatusDetailsAsync(GitHubPullRequest pullRequest, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (FailStatusForNumber == pullRequest.Number)
             {
                 return Task.FromException<GitHubPullRequestStatusDetails>(

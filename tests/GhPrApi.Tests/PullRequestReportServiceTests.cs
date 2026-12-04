@@ -87,15 +87,15 @@ public sealed class PullRequestReportServiceTests
         var report = await survivor;
         Assert.Equal(0, report.TotalCount);
 
-        // Observe the cancelled task so a faulted or cancelled result cannot surface later as
-        // an unobserved exception and make the suite flaky. Its outcome is deliberately not
-        // asserted; this test is about the survivor.
         try
         {
             await cancelled;
         }
         catch (OperationCanceledException)
         {
+            // Awaited so a faulted or cancelled result cannot surface later as an unobserved
+            // exception and make the suite flaky, and deliberately not asserted: this test is
+            // about the survivor.
         }
     }
 
@@ -255,7 +255,7 @@ public sealed class PullRequestReportServiceTests
         var expirations = recorder!.SetCalls
             .Where(static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal))
             .ToDictionary(
-                static call => int.Parse(call.Key.Split('#', '@')[1], CultureInfo.InvariantCulture),
+                static call => int.Parse(call.Key.Split(['#', '@'])[1], CultureInfo.InvariantCulture),
                 static call => call.Options?.Expiration);
         Assert.Equal(4, expirations.Count);
         Assert.Equal(StatusCacheTtl.Settled, expirations[1]);
@@ -293,7 +293,7 @@ public sealed class PullRequestReportServiceTests
                 [TestPullRequests.Create(number: 1)],
                 Truncated: false)),
             StatusFactory = static _ => OneCheck("COMPLETED", "SUCCESS"),
-            StatusGate = () =>
+            StatusGate = _ =>
             {
                 fetchStarted.TrySetResult();
                 return release.Task;
@@ -318,14 +318,14 @@ public sealed class PullRequestReportServiceTests
         release.SetResult();
         await joiner;
 
-        // Observe the cancelled caller so its outcome cannot surface later as an unobserved
-        // exception. It is deliberately not asserted; this test is about the write.
         try
         {
             await starter;
         }
         catch (OperationCanceledException)
         {
+            // Awaited so the cancelled caller's outcome cannot surface later as an unobserved
+            // exception, and deliberately not asserted: this test is about the write.
         }
 
         Assert.Equal(1, gitHub.StatusCallCount);
@@ -561,8 +561,9 @@ public sealed class PullRequestReportServiceTests
         /// <summary>
         /// Awaited inside every status fetch before it returns. A test holds a fetch in flight with
         /// it to line up the callers that share one fetch; the default lets each fetch finish at once.
+        /// It receives the fetch's token, HybridCache's shared one, not any single caller's.
         /// </summary>
-        public Func<Task> StatusGate { get; init; } = static () => Task.CompletedTask;
+        public Func<CancellationToken, Task> StatusGate { get; init; } = static _ => Task.CompletedTask;
 
         public int ListingCallCount => _listingCallCount;
 
@@ -579,7 +580,7 @@ public sealed class PullRequestReportServiceTests
             CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _statusCallCount);
-            await StatusGate();
+            await StatusGate(cancellationToken);
 
             if (FailingPullRequestNumbers.Contains(pullRequest.Number))
             {
