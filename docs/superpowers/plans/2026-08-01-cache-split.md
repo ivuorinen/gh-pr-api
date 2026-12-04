@@ -1,30 +1,50 @@
 # Cache Split Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use
+> superpowers:subagent-driven-development (recommended) or
+> superpowers:executing-plans to implement this plan task-by-task. Steps use
+> checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Split the GitHub fetch into independently cached units so a partial failure resumes instead of restarting, and cached work survives a redeploy.
+**Goal:** Split the GitHub fetch into independently cached units so a partial
+failure resumes instead of restarting, and cached work survives a redeploy.
 
-**Architecture:** Two cache units — a listing (repos + their open PRs, 9 requests) and per-PR status keyed by head commit SHA (1 request each). Both go through `HybridCache`: L1 in-memory with per-key stampede protection, L2 a SQLite file on a mounted volume. Per-PR status TTL adapts to whether checks are pending, failing, or settled. A failed status lookup degrades that PR to `ci: "unknown"` instead of failing the whole request.
+**Architecture:** Two cache units — a listing (repos + their open PRs, 9
+requests) and per-PR status keyed by head commit SHA (1 request each). Both go
+through `HybridCache`: L1 in-memory with per-key stampede protection, L2 a
+SQLite file on a mounted volume. Per-PR status TTL adapts to whether checks are
+pending, failing, or settled. A failed status lookup degrades that PR to `ci:
+"unknown"` instead of failing the whole request.
 
-**Tech Stack:** .NET 10, ASP.NET Core minimal API, `Microsoft.Extensions.Caching.Hybrid` 10.8.0, `Microsoft.Data.Sqlite` 10.0.10 (with the `SQLitePCLRaw` 3.0.5 family pinned over GHSA-2m69-gcr7-jv3q), `xunit.v3` 3.2.2.
+**Tech Stack:** .NET 10, ASP.NET Core minimal API,
+`Microsoft.Extensions.Caching.Hybrid` 10.8.0, `Microsoft.Data.Sqlite` 10.0.10
+(with the `SQLitePCLRaw` 3.0.5 family pinned over GHSA-2m69-gcr7-jv3q),
+`xunit.v3` 3.2.2.
 
-> The test suite moved from `xunit` 2.9.3 to `xunit.v3` 3.2.2 during execution, after
-> `dotnet list package --deprecated` flagged the 2.x line as Legacy. v3 requires
-> `OutputType=Exe` on the test project, and its xUnit1051 analyzer requires
-> `TestContext.Current.CancellationToken` on every call that accepts one. Test code below
-> predates that move; follow the current files for the exact idiom.
+> The test suite moved from `xunit` 2.9.3 to `xunit.v3` 3.2.2 during execution,
+> after `dotnet list package --deprecated` flagged the 2.x line as Legacy. v3
+> requires `OutputType=Exe` on the test project, and its xUnit1051 analyzer
+> requires `TestContext.Current.CancellationToken` on every call that accepts
+> one. Test code below predates that move; follow the current files for the
+> exact idiom.
 
 **Spec:** `docs/superpowers/specs/2026-08-01-cache-split-design.md`
 
 ## Global Constraints
 
 - Target framework `net10.0`. Do not change it.
-- `TreatWarningsAsErrors` is on and `Nullable` is enabled — the build fails on any warning.
-- **XML comments in `.csproj` / `.props` files must never contain a literal `--`.** MSBuild rejects it with `MSB4025` and the project will not load.
-- `src/GhPrApi` uses a committed `packages.lock.json`. After changing any `PackageReference` there, run `dotnet restore src/GhPrApi/GhPrApi.csproj --force-evaluate` and commit the regenerated lockfile, or CI's `--locked-mode` restore fails.
-- The test project must NOT get a lockfile (`RestorePackagesWithLockFile` is set only in `src/GhPrApi/GhPrApi.csproj`).
+- `TreatWarningsAsErrors` is on and `Nullable` is enabled — the build fails on
+  any warning.
+- **XML comments in `.csproj` / `.props` files must never contain a literal
+  `--`.** MSBuild rejects it with `MSB4025` and the project will not load.
+- `src/GhPrApi` uses a committed `packages.lock.json`. After changing any
+  `PackageReference` there, run `dotnet restore src/GhPrApi/GhPrApi.csproj
+  --force-evaluate` and commit the regenerated lockfile, or CI's `--locked-mode`
+  restore fails.
+- The test project must NOT get a lockfile (`RestorePackagesWithLockFile` is set
+  only in `src/GhPrApi/GhPrApi.csproj`).
 - All 78 existing tests must still pass at every commit.
-- Every action in `.github/workflows/` stays pinned to a commit SHA with the version in a trailing comment.
+- Every action in `.github/workflows/` stays pinned to a commit SHA with the
+  version in a trailing comment.
 - Cache keys carry a `v1:` prefix. If an entry's shape changes, bump the prefix.
 
 ---
@@ -32,17 +52,24 @@
 ### Task 1: SQLite distributed cache (the L2 store)
 
 **Files:**
+
 - Create: `src/GhPrApi/Caching/SqliteDistributedCache.cs`
 - Modify: `src/GhPrApi/GhPrApi.csproj`
 - Test: `tests/GhPrApi.Tests/SqliteDistributedCacheTests.cs`
 
 **Interfaces:**
+
 - Consumes: nothing from earlier tasks.
-- Produces: `GhPrApi.Caching.SqliteDistributedCache`, a `public sealed class` implementing `Microsoft.Extensions.Caching.Distributed.IDistributedCache`, constructor `SqliteDistributedCache(string databasePath, TimeProvider timeProvider)`. Throws `SqliteException` from the constructor if the path is unwritable. Task 5 registers it.
+- Produces: `GhPrApi.Caching.SqliteDistributedCache`, a `public sealed class`
+  implementing `Microsoft.Extensions.Caching.Distributed.IDistributedCache`,
+  constructor `SqliteDistributedCache(string databasePath, TimeProvider
+  timeProvider)`. Throws `SqliteException` from the constructor if the path is
+  unwritable. Task 5 registers it.
 
 - [ ] **Step 1: Add the SQLite package**
 
-In `src/GhPrApi/GhPrApi.csproj`, inside the existing `<ItemGroup>` holding `PackageReference` items, add:
+In `src/GhPrApi/GhPrApi.csproj`, inside the existing `<ItemGroup>` holding
+`PackageReference` items, add:
 
 ```xml
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.10" />
@@ -50,8 +77,8 @@ In `src/GhPrApi/GhPrApi.csproj`, inside the existing `<ItemGroup>` holding `Pack
 
 - [ ] **Step 2: Regenerate the lockfile**
 
-Run: `dotnet restore src/GhPrApi/GhPrApi.csproj --force-evaluate`
-Expected: `Restored /home/ivuorinen/Code/ivuorinen/gh-pr-api/src/GhPrApi/GhPrApi.csproj`
+Run: `dotnet restore src/GhPrApi/GhPrApi.csproj --force-evaluate` Expected:
+`Restored /home/ivuorinen/Code/ivuorinen/gh-pr-api/src/GhPrApi/GhPrApi.csproj`
 
 - [ ] **Step 3: Write the failing tests**
 
@@ -143,9 +170,12 @@ public sealed class SqliteDistributedCacheTests : IDisposable
     [Fact]
     public void Constructor_throws_when_the_path_is_not_writable()
     {
-        var unwritable = Path.Combine(Path.GetTempPath(), $"ghpr-{Guid.NewGuid():N}", "nested", "cache.db");
+        var unwritable = Path.Combine(
+            Path.GetTempPath(), $"ghpr-{Guid.NewGuid():N}", "nested",
+            "cache.db");
 
-        Assert.ThrowsAny<Exception>(() => new SqliteDistributedCache(unwritable, new FakeTimeProvider()));
+        Assert.ThrowsAny<Exception>(() =>
+            new SqliteDistributedCache(unwritable, new FakeTimeProvider()));
     }
 
     private SqliteDistributedCache Create(out FakeTimeProvider time)
@@ -168,16 +198,20 @@ public sealed class SqliteDistributedCacheTests : IDisposable
 }
 ```
 
-`FakeTimeProvider` needs `Microsoft.Extensions.TimeProvider.Testing`. Add to `tests/GhPrApi.Tests/GhPrApi.Tests.csproj` inside the existing `<ItemGroup>` of package references:
+`FakeTimeProvider` needs `Microsoft.Extensions.TimeProvider.Testing`. Add to
+`tests/GhPrApi.Tests/GhPrApi.Tests.csproj` inside the existing `<ItemGroup>` of
+package references:
 
 ```xml
-    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.8.0" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing"
+                      Version="10.8.0" />
 ```
 
 - [ ] **Step 4: Run the tests to verify they fail**
 
 Run: `dotnet test --filter FullyQualifiedName~SqliteDistributedCacheTests`
-Expected: FAIL to compile with `CS0246: The type or namespace name 'SqliteDistributedCache' could not be found`.
+Expected: FAIL to compile with `CS0246: The type or namespace name
+'SqliteDistributedCache' could not be found`.
 
 - [ ] **Step 5: Implement the cache**
 
@@ -193,13 +227,15 @@ namespace GhPrApi.Caching;
 /// Durable L2 for <c>HybridCache</c>: one file, one table, absolute expiry only.
 /// </summary>
 /// <remarks>
-/// Sliding expiration is not supported; <see cref="Refresh(string)"/> is a no-op. HybridCache
-/// only ever sets an absolute expiry, so nothing is lost.
-/// The async members delegate to the synchronous ones on purpose: Microsoft.Data.Sqlite's async
-/// API is synchronous underneath because SQLite has no async file I/O, so wrapping in a thread
-/// would add a context switch and buy nothing against a local file.
-/// ponytail: single-writer SQLite, sized for one replica. If this ever scales out, swap the
-/// IDistributedCache registration in Program.cs for Redis; nothing else has to change.
+/// Sliding expiration is not supported; <see cref="Refresh(string)"/> is a
+/// no-op. HybridCache only ever sets an absolute expiry, so nothing is lost.
+/// The async members delegate to the synchronous ones on purpose:
+/// Microsoft.Data.Sqlite's async API is synchronous underneath because SQLite
+/// has no async file I/O, so wrapping in a thread would add a context switch
+/// and buy nothing against a local file.
+/// ponytail: single-writer SQLite, sized for one replica. If this ever scales
+/// out, swap the IDistributedCache registration in Program.cs for Redis;
+/// nothing else has to change.
 /// </remarks>
 public sealed class SqliteDistributedCache : IDistributedCache
 {
@@ -241,7 +277,8 @@ public sealed class SqliteDistributedCache : IDistributedCache
 
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT value FROM cache WHERE key = $key AND expires_at > $now;";
+        command.CommandText =
+            "SELECT value FROM cache WHERE key = $key AND expires_at > $now;";
         command.Parameters.AddWithValue("$key", key);
         command.Parameters.AddWithValue("$now", Now());
 
@@ -297,7 +334,11 @@ public sealed class SqliteDistributedCache : IDistributedCache
         return Task.FromResult(Get(key));
     }
 
-    public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default)
+    public Task SetAsync(
+        string key,
+        byte[] value,
+        DistributedCacheEntryOptions options,
+        CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
         Set(key, value, options);
@@ -338,8 +379,8 @@ public sealed class SqliteDistributedCache : IDistributedCache
             return absolute.ToUnixTimeMilliseconds();
         }
 
-        // An entry with no absolute expiry would never leave the file. Fail loudly rather than
-        // cache something forever.
+        // An entry with no absolute expiry would never leave the file. Fail
+        // loudly rather than cache something forever.
         throw new ArgumentException(
             "A cache entry requires an absolute expiry.",
             nameof(options));
@@ -354,7 +395,8 @@ public sealed class SqliteDistributedCache : IDistributedCache
             return;
         }
 
-        if (Interlocked.CompareExchange(ref _lastCleanupTicks, nowTicks, last) != last)
+        if (Interlocked.CompareExchange(ref _lastCleanupTicks, nowTicks, last)
+            != last)
         {
             return;
         }
@@ -380,7 +422,11 @@ Expected: `Passed! - Failed: 0, Passed: 86` (78 existing + 8 new)
 - [ ] **Step 8: Commit**
 
 ```bash
-git add src/GhPrApi/Caching/SqliteDistributedCache.cs src/GhPrApi/GhPrApi.csproj src/GhPrApi/packages.lock.json tests/GhPrApi.Tests/GhPrApi.Tests.csproj tests/GhPrApi.Tests/SqliteDistributedCacheTests.cs
+git add src/GhPrApi/Caching/SqliteDistributedCache.cs \
+  src/GhPrApi/GhPrApi.csproj \
+  src/GhPrApi/packages.lock.json \
+  tests/GhPrApi.Tests/GhPrApi.Tests.csproj \
+  tests/GhPrApi.Tests/SqliteDistributedCacheTests.cs
 git commit -m "feat: add a SQLite-backed IDistributedCache for durable caching"
 ```
 
@@ -389,14 +435,20 @@ git commit -m "feat: add a SQLite-backed IDistributedCache for durable caching"
 ### Task 2: Adaptive status TTL policy
 
 **Files:**
+
 - Create: `src/GhPrApi/Caching/StatusCacheTtl.cs`
 - Test: `tests/GhPrApi.Tests/StatusCacheTtlTests.cs`
 
 **Interfaces:**
-- Consumes: `GhPrApi.Models.NormalizedValues.Ci` (existing constants `Passing`, `Failing`, `Pending`).
-- Produces: `GhPrApi.Caching.StatusCacheTtl.For(string normalizedCi, TimeSpan pendingTtl) -> TimeSpan` and `StatusCacheTtl.Settled` (a `static readonly TimeSpan` of 6 hours). Task 6 calls `For`.
 
-The policy keys off the *already normalized* CI string rather than re-deriving check states, so the TTL can never disagree with what the report shows.
+- Consumes: `GhPrApi.Models.NormalizedValues.Ci` (existing constants `Passing`,
+  `Failing`, `Pending`).
+- Produces: `GhPrApi.Caching.StatusCacheTtl.For(string normalizedCi, TimeSpan
+  pendingTtl) -> TimeSpan` and `StatusCacheTtl.Settled` (a `static readonly
+  TimeSpan` of 6 hours). Task 6 calls `For`.
+
+The policy keys off the *already normalized* CI string rather than re-deriving
+check states, so the TTL can never disagree with what the report shows.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -422,13 +474,17 @@ public sealed class StatusCacheTtlTests
     [Fact]
     public void Failing_checks_use_double_the_short_ttl_because_a_rerun_keeps_the_same_sha()
     {
-        Assert.Equal(TimeSpan.FromSeconds(60), StatusCacheTtl.For(NormalizedValues.Ci.Failing, Pending));
+        Assert.Equal(
+            TimeSpan.FromSeconds(60),
+            StatusCacheTtl.For(NormalizedValues.Ci.Failing, Pending));
     }
 
     [Fact]
     public void Passing_checks_are_settled_and_cached_for_hours()
     {
-        Assert.Equal(StatusCacheTtl.Settled, StatusCacheTtl.For(NormalizedValues.Ci.Passing, Pending));
+        Assert.Equal(
+            StatusCacheTtl.Settled,
+            StatusCacheTtl.For(NormalizedValues.Ci.Passing, Pending));
     }
 
     [Fact]
@@ -447,8 +503,9 @@ public sealed class StatusCacheTtlTests
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `dotnet test --filter FullyQualifiedName~StatusCacheTtlTests`
-Expected: FAIL to compile with `CS0246: The type or namespace name 'StatusCacheTtl' could not be found`.
+Run: `dotnet test --filter FullyQualifiedName~StatusCacheTtlTests` Expected:
+FAIL to compile with `CS0246: The type or namespace name 'StatusCacheTtl' could
+not be found`.
 
 - [ ] **Step 3: Implement the policy**
 
@@ -460,14 +517,17 @@ using GhPrApi.Models;
 namespace GhPrApi.Caching;
 
 /// <summary>
-/// How long a per-pull-request status entry stays cached, given the CI verdict it produced.
+/// How long a per-pull-request status entry stays cached, given the CI
+/// verdict it produced.
 /// </summary>
 /// <remarks>
-/// The cache key carries the head commit SHA, so a push invalidates by itself. What the key
-/// cannot catch is a re-run against the same commit, and people only ever re-run red. So a
-/// failing verdict stays volatile while a passing one is treated as final.
-/// ponytail: a re-run of a passing check is masked until Settled expires. ?refresh=true is the
-/// escape hatch; shorten Settled if that ever actually bites.
+/// The cache key carries the head commit SHA, so a push invalidates by
+/// itself. What the key cannot catch is a re-run against the same commit, and
+/// people only ever re-run red. So a failing verdict stays volatile while a
+/// passing one is treated as final.
+/// ponytail: a re-run of a passing check is masked until Settled expires.
+/// ?refresh=true is the escape hatch; shorten Settled if that ever actually
+/// bites.
 /// </remarks>
 public static class StatusCacheTtl
 {
@@ -510,6 +570,7 @@ git commit -m "feat: add adaptive TTL policy for per-PR status cache entries"
 ### Task 3: Carry the head commit SHA, and make status details serializable
 
 **Files:**
+
 - Modify: `src/GhPrApi/GitHub/GitHubModels.cs`
 - Modify: `src/GhPrApi/GitHub/GitHubGraphQlClient.cs`
 - Modify: `tests/GhPrApi.Tests/GitHubGraphQlClientTests.cs`
@@ -517,14 +578,24 @@ git commit -m "feat: add adaptive TTL policy for per-PR status cache entries"
 - Modify: `tests/GhPrApi.Tests/PullRequestReportServiceTests.cs`
 
 **Interfaces:**
-- Consumes: nothing from earlier tasks.
-- Produces: `GitHubPullRequest.HeadRefOid` (`string`) and `GitHubPullRequest.StatusUnresolved` (`bool`, defaults `false`); `GitHubPullRequestStatusDetails.RequiredStatusCheckNames` changes type from `IReadOnlySet<string>` to `IReadOnlyList<string>`. Tasks 4 and 6 depend on all three.
 
-The type change is required, not cosmetic: `System.Text.Json` cannot deserialize `IReadOnlySet<T>`, and HybridCache's L2 serializes every cached value. `CiNormalizer` only ever calls `.Count` and iterates, so no set behaviour is lost — de-duplication still happens in the `HashSet` inside the client before conversion.
+- Consumes: nothing from earlier tasks.
+- Produces: `GitHubPullRequest.HeadRefOid` (`string`) and
+  `GitHubPullRequest.StatusUnresolved` (`bool`, defaults `false`);
+  `GitHubPullRequestStatusDetails.RequiredStatusCheckNames` changes type from
+  `IReadOnlySet<string>` to `IReadOnlyList<string>`. Tasks 4 and 6 depend on all
+  three.
+
+The type change is required, not cosmetic: `System.Text.Json` cannot deserialize
+`IReadOnlySet<T>`, and HybridCache's L2 serializes every cached value.
+`CiNormalizer` only ever calls `.Count` and iterates, so no set behaviour is
+lost — de-duplication still happens in the `HashSet` inside the client before
+conversion.
 
 - [ ] **Step 1: Write the failing test**
 
-In `tests/GhPrApi.Tests/GitHubGraphQlClientTests.cs`, add this test after `GetOpenPullRequestsAsync_maps_a_single_page_with_no_truncation`:
+In `tests/GhPrApi.Tests/GitHubGraphQlClientTests.cs`, add this test after
+`GetOpenPullRequestsAsync_maps_a_single_page_with_no_truncation`:
 
 ```csharp
     [Fact]
@@ -551,16 +622,20 @@ In `tests/GhPrApi.Tests/GitHubGraphQlClientTests.cs`, add this test after `GetOp
     }
 ```
 
-In the same file, add `"headRefOid": "abc123def456",` to the PR node in **both** `SinglePageResponse` (after the `"headRefName"` line) and `RepositoryPageResponse` (after its `"headRefName"` line).
+In the same file, add `"headRefOid": "abc123def456",` to the PR node in **both**
+`SinglePageResponse` (after the `"headRefName"` line) and
+`RepositoryPageResponse` (after its `"headRefName"` line).
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `dotnet test --filter FullyQualifiedName~GitHubGraphQlClientTests`
-Expected: FAIL to compile with `CS1061: 'GitHubPullRequest' does not contain a definition for 'HeadRefOid'`.
+Expected: FAIL to compile with `CS1061: 'GitHubPullRequest' does not contain a
+definition for 'HeadRefOid'`.
 
 - [ ] **Step 3: Update the models**
 
-In `src/GhPrApi/GitHub/GitHubModels.cs`, replace the `GitHubPullRequest` and `GitHubPullRequestStatusDetails` records with:
+In `src/GhPrApi/GitHub/GitHubModels.cs`, replace the `GitHubPullRequest` and
+`GitHubPullRequestStatusDetails` records with:
 
 ```csharp
 public sealed record GitHubPullRequest(
@@ -594,7 +669,8 @@ public sealed record GitHubPullRequestStatusDetails(
 
 In `src/GhPrApi/GitHub/GitHubGraphQlClient.cs`:
 
-In `OpenPullRequestsQuery`, add `headRefOid` immediately after the `headRefName` line:
+In `OpenPullRequestsQuery`, add `headRefOid` immediately after the `headRefName`
+line:
 
 ```graphql
                     headRefName
@@ -602,7 +678,8 @@ In `OpenPullRequestsQuery`, add `headRefOid` immediately after the `headRefName`
                     baseRefName
 ```
 
-Add `string HeadRefOid,` to the `PullRequestNode` record immediately after `string HeadRefName,`:
+Add `string HeadRefOid,` to the `PullRequestNode` record immediately after
+`string HeadRefName,`:
 
 ```csharp
     private sealed record PullRequestNode(
@@ -622,7 +699,8 @@ Add `string HeadRefOid,` to the `PullRequestNode` record immediately after `stri
         LabelConnection? Labels);
 ```
 
-In `MapPullRequest`, add the argument immediately after `pullRequest.HeadRefName,`:
+In `MapPullRequest`, add the argument immediately after
+`pullRequest.HeadRefName,`:
 
 ```csharp
             pullRequest.HeadRefName,
@@ -630,7 +708,8 @@ In `MapPullRequest`, add the argument immediately after `pullRequest.HeadRefName
             pullRequest.BaseRefName,
 ```
 
-In `GetPullRequestStatusDetailsAsync`, change the returned required-names collection to a list. Replace:
+In `GetPullRequestStatusDetailsAsync`, change the returned required-names
+collection to a list. Replace:
 
 ```csharp
         return new GitHubPullRequestStatusDetails(
@@ -644,56 +723,69 @@ with:
 ```csharp
         return new GitHubPullRequestStatusDetails(
             checks,
-            // HashSet above de-duplicates case-insensitively; the list keeps that result while
-            // staying serializable, which IReadOnlySet is not under System.Text.Json.
+            // HashSet above de-duplicates case-insensitively; the list keeps
+            // that result while staying serializable, which IReadOnlySet is
+            // not under System.Text.Json.
             requiredNames.ToArray(),
             branchProtectionRule?.RequiresStatusChecks == true);
 ```
 
 - [ ] **Step 5: Update the test helpers that construct these types**
 
-In `tests/GhPrApi.Tests/TestPullRequests.cs` — this file uses **named** constructor arguments, so add named ones, not positional.
+In `tests/GhPrApi.Tests/TestPullRequests.cs` — this file uses **named**
+constructor arguments, so add named ones, not positional.
 
-Add a parameter to the `Create` signature, immediately after `string headRefName = "feature/example",`:
+Add a parameter to the `Create` signature, immediately after `string
+headRefName = "feature/example",`:
 
 ```csharp
         string headRefOid = "sha-default",
 ```
 
-In the `new GitHubPullRequest(...)` call, add immediately after the `HeadRefName: headRefName,` line:
+In the `new GitHubPullRequest(...)` call, add immediately after the
+`HeadRefName: headRefName,` line:
 
 ```csharp
             HeadRefOid: headRefOid,
 ```
 
-In the same call, the default `StatusDetails` builds its required-names collection from a `HashSet`, which no longer compiles. Replace:
+In the same call, the default `StatusDetails` builds its required-names
+collection from a `HashSet`, which no longer compiles. Replace:
 
 ```csharp
-                new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "build" },
+new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "build" },
 ```
 
 with:
 
 ```csharp
-                ["build"],
+["build"],
 ```
 
-In `tests/GhPrApi.Tests/PullRequestReportServiceTests.cs`, replace both occurrences of
-`new HashSet<string>(StringComparer.OrdinalIgnoreCase)` (in `StatusDetailsFactory` defaults and in the enrichment test) with `Array.Empty<string>()`.
+In `tests/GhPrApi.Tests/PullRequestReportServiceTests.cs`, replace both
+occurrences of `new HashSet<string>(StringComparer.OrdinalIgnoreCase)` (in
+`StatusDetailsFactory` defaults and in the enrichment test) with
+`Array.Empty<string>()`.
 
-In `tests/GhPrApi.Tests/EndpointTests.cs`, replace `new HashSet<string>(StringComparer.OrdinalIgnoreCase)` in `FakeGitHubGraphQlClient.GetPullRequestStatusDetailsAsync` with `Array.Empty<string>()`.
+In `tests/GhPrApi.Tests/EndpointTests.cs`, replace `new
+HashSet<string>(StringComparer.OrdinalIgnoreCase)` in
+`FakeGitHubGraphQlClient.GetPullRequestStatusDetailsAsync` with
+`Array.Empty<string>()`.
 
-In `tests/GhPrApi.Tests/CiNormalizerTests.cs`, replace any `new HashSet<string>(...)` used to build `GitHubPullRequestStatusDetails` with a `string[]` containing the same values.
+In `tests/GhPrApi.Tests/CiNormalizerTests.cs`, replace any `new
+HashSet<string>(...)` used to build `GitHubPullRequestStatusDetails` with a
+`string[]` containing the same values.
 
 - [ ] **Step 6: Run the whole suite**
 
-Run: `dotnet test`
-Expected: `Passed! - Failed: 0, Passed: 93` (78 baseline + 8 from Task 1 + 5 from Task 2 + 2 here)
+Run: `dotnet test` Expected: `Passed! - Failed: 0, Passed: 93` (78 baseline + 8
+from Task 1 + 5 from Task 2 + 2 here)
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add src/GhPrApi/GitHub/GitHubModels.cs src/GhPrApi/GitHub/GitHubGraphQlClient.cs tests/GhPrApi.Tests/
+git add src/GhPrApi/GitHub/GitHubModels.cs \
+  src/GhPrApi/GitHub/GitHubGraphQlClient.cs tests/GhPrApi.Tests/
 git commit -m "feat: carry headRefOid and make status details JSON-serializable"
 ```
 
@@ -702,6 +794,7 @@ git commit -m "feat: carry headRefOid and make status details JSON-serializable"
 ### Task 4: Degraded report contract
 
 **Files:**
+
 - Modify: `src/GhPrApi/Models/NormalizedValues.cs`
 - Modify: `src/GhPrApi/Models/PullRequestReport.cs`
 - Modify: `src/GhPrApi/Services/PullRequestReportBuilder.cs`
@@ -710,8 +803,13 @@ git commit -m "feat: carry headRefOid and make status details JSON-serializable"
 - Test: `tests/GhPrApi.Tests/HtmlReportFormatterTests.cs`
 
 **Interfaces:**
+
 - Consumes: `GitHubPullRequest.StatusUnresolved` from Task 3.
-- Produces: `NormalizedValues.Ci.Unknown` (`"unknown"`); `PullRequestReport.Degraded` (`bool`) and `PullRequestReport.Unresolved` (`IReadOnlyList<string>?`); the builder signature becomes `Build(string owner, IReadOnlyList<GitHubPullRequest> pullRequests, bool truncated = false, IReadOnlyList<string>? unresolved = null)`. Task 6 calls this overload.
+- Produces: `NormalizedValues.Ci.Unknown` (`"unknown"`);
+  `PullRequestReport.Degraded` (`bool`) and `PullRequestReport.Unresolved`
+  (`IReadOnlyList<string>?`); the builder signature becomes `Build(string owner,
+  IReadOnlyList<GitHubPullRequest> pullRequests, bool truncated = false,
+  IReadOnlyList<string>? unresolved = null)`. Task 6 calls this overload.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -721,8 +819,10 @@ Append to `tests/GhPrApi.Tests/PullRequestReportBuilderTests.cs`:
     [Fact]
     public void Build_marks_an_unresolved_pull_request_as_unknown_ci()
     {
-        var builder = TestSupport.CreateBuilder(new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero));
-        var pullRequest = TestPullRequests.Create(number: 1) with { StatusUnresolved = true };
+        var builder = TestSupport.CreateBuilder(
+            new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero));
+        var pullRequest =
+            TestPullRequests.Create(number: 1) with { StatusUnresolved = true };
 
         var report = builder.Build("ivuorinen", [pullRequest], false, ["ivuorinen/example#1"]);
 
@@ -735,9 +835,11 @@ Append to `tests/GhPrApi.Tests/PullRequestReportBuilderTests.cs`:
     [Fact]
     public void Build_is_not_degraded_when_nothing_is_unresolved()
     {
-        var builder = TestSupport.CreateBuilder(new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero));
+        var builder = TestSupport.CreateBuilder(
+            new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero));
 
-        var report = builder.Build("ivuorinen", [TestPullRequests.Create(number: 1)]);
+        var report = builder.Build(
+            "ivuorinen", [TestPullRequests.Create(number: 1)]);
 
         Assert.False(report.Degraded);
         Assert.Null(report.Unresolved);
@@ -746,12 +848,15 @@ Append to `tests/GhPrApi.Tests/PullRequestReportBuilderTests.cs`:
     [Fact]
     public void Unknown_ci_does_not_get_promoted_above_failing_or_stale()
     {
-        var builder = TestSupport.CreateBuilder(new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero));
-        var unresolved = TestPullRequests.Create(number: 1) with { StatusUnresolved = true };
+        var builder = TestSupport.CreateBuilder(
+            new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero));
+        var unresolved =
+            TestPullRequests.Create(number: 1) with { StatusUnresolved = true };
         var failing = TestPullRequests.Create(number: 2) with
         {
             StatusDetails = new GitHubPullRequestStatusDetails(
-                [new GitHubStatusCheck("CheckRun", "build", "COMPLETED", "FAILURE", null, true)],
+                [new GitHubStatusCheck(
+                    "CheckRun", "build", "COMPLETED", "FAILURE", null, true)],
                 [],
                 RequiresStatusChecks: true),
         };
@@ -790,8 +895,10 @@ Append to `tests/GhPrApi.Tests/HtmlReportFormatterTests.cs`:
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `dotnet test --filter "FullyQualifiedName~PullRequestReportBuilderTests|FullyQualifiedName~HtmlReportFormatterTests"`
-Expected: FAIL to compile with `CS0117: 'NormalizedValues.Ci' does not contain a definition for 'Unknown'`.
+Run: `dotnet test --filter
+"FullyQualifiedName~PullRequestReportBuilderTests|FullyQualifiedName~HtmlReportFormatterTests"`
+Expected: FAIL to compile with `CS0117: 'NormalizedValues.Ci' does not contain a
+definition for 'Unknown'`.
 
 - [ ] **Step 3: Add the CI constant**
 
@@ -803,7 +910,8 @@ In `src/GhPrApi/Models/NormalizedValues.cs`, add to the `Ci` class:
 
 - [ ] **Step 4: Extend the report record**
 
-In `src/GhPrApi/Models/PullRequestReport.cs`, replace the `PullRequestReport` record with:
+In `src/GhPrApi/Models/PullRequestReport.cs`, replace the `PullRequestReport`
+record with:
 
 ```csharp
 public sealed record PullRequestReport(
@@ -811,13 +919,17 @@ public sealed record PullRequestReport(
     DateTimeOffset GeneratedAt,
     int TotalCount,
     IReadOnlyList<PullRequestGroup> Groups,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Message = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Message = null,
     bool Truncated = false,
     bool Degraded = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Unresolved = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? Unresolved = null);
 ```
 
-`Truncated` and `Degraded` are independent and may both be true: `Truncated` means a configured limit cut the data short, `Degraded` means some status lookups failed.
+`Truncated` and `Degraded` are independent and may both be true: `Truncated`
+means a configured limit cut the data short, `Degraded` means some status
+lookups failed.
 
 - [ ] **Step 5: Update the builder**
 
@@ -848,7 +960,8 @@ In `BuildItem`, replace the `ci` assignment:
             : _ciNormalizer.Normalize(pullRequest.StatusDetails);
 ```
 
-Update **both** `return new PullRequestReport(...)` sites. The empty-report one becomes:
+Update **both** `return new PullRequestReport(...)` sites. The empty-report one
+becomes:
 
 ```csharp
             return new PullRequestReport(
@@ -875,16 +988,20 @@ and the final one:
             Unresolved: unresolvedIds);
 ```
 
-`GetSortRank` is deliberately left alone: `unknown` falls through to the default rank 2, alongside passing and pending.
+`GetSortRank` is deliberately left alone: `unknown` falls through to the default
+rank 2, alongside passing and pending.
 
 - [ ] **Step 6: Add the HTML note**
 
-In `src/GhPrApi/Services/HtmlReportFormatter.cs`, in `Format`, directly after the existing `report.Truncated` block:
+In `src/GhPrApi/Services/HtmlReportFormatter.cs`, in `Format`, directly after
+the existing `report.Truncated` block:
 
 ```csharp
         if (report.Degraded)
         {
-            builder.Append("<p class=\"meta\">Some pull requests could not be checked; their CI shows as unknown.</p>\n");
+            builder.Append(
+                "<p class=\"meta\">Some pull requests could not be checked; "
+                + "their CI shows as unknown.</p>\n");
         }
 ```
 
@@ -896,7 +1013,10 @@ Expected: `Passed! - Failed: 0, Passed: 97` (93 + 3 builder + 1 formatter)
 - [ ] **Step 8: Commit**
 
 ```bash
-git add src/GhPrApi/Models/ src/GhPrApi/Services/PullRequestReportBuilder.cs src/GhPrApi/Services/HtmlReportFormatter.cs tests/GhPrApi.Tests/
+git add src/GhPrApi/Models/ \
+  src/GhPrApi/Services/PullRequestReportBuilder.cs \
+  src/GhPrApi/Services/HtmlReportFormatter.cs \
+  tests/GhPrApi.Tests/
 git commit -m "feat: add degraded report contract with unknown CI status"
 ```
 
@@ -905,21 +1025,26 @@ git commit -m "feat: add degraded report contract with unknown CI status"
 ### Task 5: Wire HybridCache with the SQLite L2, fail-open
 
 **Files:**
+
 - Modify: `src/GhPrApi/GhPrApi.csproj`
 - Modify: `src/GhPrApi/Options/GitHubOptions.cs`
 - Modify: `src/GhPrApi/Program.cs`
 - Test: `tests/GhPrApi.Tests/EndpointTests.cs`
 
 **Interfaces:**
+
 - Consumes: `SqliteDistributedCache` from Task 1.
-- Produces: `HybridCache` resolvable from DI; `GitHubOptions.CachePath` (`string`, default `"cache.db"`) and `GitHubOptions.StatusCacheTtlSeconds` (`int`, default `30`). Task 6 injects `HybridCache` and reads both options.
+- Produces: `HybridCache` resolvable from DI; `GitHubOptions.CachePath`
+  (`string`, default `"cache.db"`) and `GitHubOptions.StatusCacheTtlSeconds`
+  (`int`, default `30`). Task 6 injects `HybridCache` and reads both options.
 
 - [ ] **Step 1: Add the HybridCache package**
 
 In `src/GhPrApi/GhPrApi.csproj`, add to the `PackageReference` item group:
 
 ```xml
-    <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" Version="10.8.0" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Hybrid"
+                      Version="10.8.0" />
 ```
 
 Then run: `dotnet restore src/GhPrApi/GhPrApi.csproj --force-evaluate`
@@ -932,8 +1057,9 @@ Append to `tests/GhPrApi.Tests/EndpointTests.cs`:
     [Fact]
     public async Task App_starts_and_serves_when_the_cache_path_is_unusable()
     {
-        // Fail open: the durable cache is an optimisation, never a source of truth. An
-        // unmounted or unwritable volume must cost performance, not availability.
+        // Fail open: the durable cache is an optimisation, never a source of
+        // truth. An unmounted or unwritable volume must cost performance, not
+        // availability.
         using var factory = CreateFactory(cachePath: "/proc/definitely-not-writable/cache.db");
         using var client = factory.CreateClient();
 
@@ -970,8 +1096,10 @@ Change the `CreateFactory` helper in that file to accept the path:
 
 - [ ] **Step 3: Run the test to verify it fails**
 
-Run: `dotnet test --filter FullyQualifiedName~App_starts_and_serves_when_the_cache_path_is_unusable`
-Expected: FAIL — the app throws at startup because nothing catches the SQLite open error yet.
+Run: `dotnet test --filter
+FullyQualifiedName~App_starts_and_serves_when_the_cache_path_is_unusable`
+Expected: FAIL — the app throws at startup because nothing catches the SQLite
+open error yet.
 
 - [ ] **Step 4: Add the options**
 
@@ -995,14 +1123,22 @@ using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Caching.Memory;
 ```
 
-Add two validation clauses to the existing options chain, immediately before `.ValidateOnStart()`:
+Add two validation clauses to the existing options chain, immediately before
+`.ValidateOnStart()`:
 
 ```csharp
-    .Validate(options => !string.IsNullOrWhiteSpace(options.CachePath), "GitHub:CachePath is required.")
-    .Validate(options => options.StatusCacheTtlSeconds is >= 5 and <= 3600, "GitHub:StatusCacheTtlSeconds must be between 5 and 3600.")
+    .Validate(
+        options => !string.IsNullOrWhiteSpace(options.CachePath),
+        "GitHub:CachePath is required.")
+    .Validate(
+        options => options.StatusCacheTtlSeconds is >= 5 and <= 3600,
+        "GitHub:StatusCacheTtlSeconds must be between 5 and 3600.")
 ```
 
-**Leave `builder.Services.AddSingleton<PullRequestReportCoalescer>();` in place.** `PullRequestReportService` still takes a `PullRequestReportCoalescer` in its constructor until Task 6, so removing the registration here makes DI validation fail and every endpoint test 500. Task 6 removes both together.
+**Leave `builder.Services.AddSingleton<PullRequestReportCoalescer>();` in
+place.** `PullRequestReportService` still takes a `PullRequestReportCoalescer`
+in its constructor until Task 6, so removing the registration here makes DI
+validation fail and every endpoint test 500. Task 6 removes both together.
 
 Add the following directly **after** that existing line:
 
@@ -1022,7 +1158,8 @@ builder.Services.AddSingleton<IDistributedCache>(serviceProvider =>
         // Fail open. Losing the durable tier costs a cold start, not availability.
         logger.LogWarning(
             ex,
-            "Durable cache unavailable at {CachePath}; running with the in-memory tier only.",
+            "Durable cache unavailable at {CachePath}; "
+            + "running with the in-memory tier only.",
             options.CachePath);
         return new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
     }
@@ -1033,7 +1170,8 @@ builder.Services.AddHybridCache();
 
 - [ ] **Step 6: Run the test to verify it passes**
 
-Run: `dotnet test --filter FullyQualifiedName~App_starts_and_serves_when_the_cache_path_is_unusable`
+Run: `dotnet test --filter
+FullyQualifiedName~App_starts_and_serves_when_the_cache_path_is_unusable`
 Expected: `Passed! - Failed: 0, Passed: 1`
 
 - [ ] **Step 7: Run the whole suite**
@@ -1044,7 +1182,9 @@ Expected: `Passed! - Failed: 0, Passed: 98` (97 + 1)
 - [ ] **Step 8: Commit**
 
 ```bash
-git add src/GhPrApi/GhPrApi.csproj src/GhPrApi/packages.lock.json src/GhPrApi/Options/GitHubOptions.cs src/GhPrApi/Program.cs tests/GhPrApi.Tests/EndpointTests.cs
+git add src/GhPrApi/GhPrApi.csproj src/GhPrApi/packages.lock.json \
+  src/GhPrApi/Options/GitHubOptions.cs src/GhPrApi/Program.cs \
+  tests/GhPrApi.Tests/EndpointTests.cs
 git commit -m "feat: wire HybridCache with a SQLite L2 that fails open"
 ```
 
@@ -1053,18 +1193,24 @@ git commit -m "feat: wire HybridCache with a SQLite L2 that fails open"
 ### Task 6: Rewrite the report service around the split
 
 **Files:**
+
 - Modify: `src/GhPrApi/Services/PullRequestReportService.cs`
 - Delete: `src/GhPrApi/Services/PullRequestReportCoalescer.cs`
 - Modify: `src/GhPrApi/Program.cs`
 - Test: `tests/GhPrApi.Tests/PullRequestReportServiceTests.cs`
 
 **Interfaces:**
-- Consumes: `StatusCacheTtl.For` (Task 2), `GitHubPullRequest.HeadRefOid` / `.StatusUnresolved` (Task 3), `PullRequestReportBuilder.Build(owner, prs, truncated, unresolved)` (Task 4), `HybridCache` + options (Task 5).
+
+- Consumes: `StatusCacheTtl.For` (Task 2), `GitHubPullRequest.HeadRefOid` /
+  `.StatusUnresolved` (Task 3), `PullRequestReportBuilder.Build(owner, prs,
+  truncated, unresolved)` (Task 4), `HybridCache` + options (Task 5).
 - Produces: the final behaviour. Nothing depends on it.
 
 - [ ] **Step 1: Write the failing tests**
 
-Replace the whole body of `tests/GhPrApi.Tests/PullRequestReportServiceTests.cs` with the version below. It drops the `IMemoryCache`/coalescer plumbing and drives a real `HybridCache`.
+Replace the whole body of `tests/GhPrApi.Tests/PullRequestReportServiceTests.cs`
+with the version below. It drops the `IMemoryCache`/coalescer plumbing and
+drives a real `HybridCache`.
 
 ```csharp
 using GhPrApi.GitHub;
@@ -1086,8 +1232,10 @@ public sealed class PullRequestReportServiceTests
         var gitHub = new FakeGitHubGraphQlClient();
         var service = CreateService(gitHub);
 
-        var first = await service.GetOpenPullRequestsAsync(null, refresh: false, CancellationToken.None);
-        var second = await service.GetOpenPullRequestsAsync(null, refresh: false, CancellationToken.None);
+        var first = await service.GetOpenPullRequestsAsync(
+            null, refresh: false, CancellationToken.None);
+        var second = await service.GetOpenPullRequestsAsync(
+            null, refresh: false, CancellationToken.None);
 
         Assert.Equal(1, gitHub.ListingCallCount);
         Assert.Equal(first.TotalCount, second.TotalCount);
@@ -1133,14 +1281,21 @@ public sealed class PullRequestReportServiceTests
         var gitHub = new FakeGitHubGraphQlClient
         {
             ListingFactory = (_, _) => Task.FromResult(new GitHubOpenPullRequestsResult(
-                [TestPullRequests.Create(number: 1), TestPullRequests.Create(number: 2)], false)),
+                [
+                    TestPullRequests.Create(number: 1),
+                    TestPullRequests.Create(number: 2),
+                ],
+                false)),
             FailingPullRequestNumbers = [2],
         };
         var service = CreateService(gitHub);
 
-        var report = await service.GetOpenPullRequestsAsync(null, refresh: false, CancellationToken.None);
+        var report = await service.GetOpenPullRequestsAsync(
+            null, refresh: false, CancellationToken.None);
 
-        var items = report.Groups.SelectMany(static g => g.PullRequests ?? []).ToDictionary(static i => i.Number);
+        var items = report.Groups
+            .SelectMany(static g => g.PullRequests ?? [])
+            .ToDictionary(static i => i.Number);
         Assert.True(report.Degraded);
         Assert.Equal(["ivuorinen/example#2"], report.Unresolved);
         Assert.Equal(NormalizedValues.Ci.Unknown, items[2].Ci);
@@ -1150,8 +1305,8 @@ public sealed class PullRequestReportServiceTests
     [Fact]
     public async Task Retry_after_partial_failure_only_refetches_the_missing_prs()
     {
-        // This is the whole point of the split: a blip must not discard the work that
-        // already succeeded.
+        // This is the whole point of the split: a blip must not discard the
+        // work that already succeeded.
         var gitHub = new FakeGitHubGraphQlClient
         {
             ListingFactory = (_, _) => Task.FromResult(new GitHubOpenPullRequestsResult(
@@ -1164,12 +1319,14 @@ public sealed class PullRequestReportServiceTests
         };
         var service = CreateService(gitHub);
 
-        var degraded = await service.GetOpenPullRequestsAsync(null, refresh: false, CancellationToken.None);
+        var degraded = await service.GetOpenPullRequestsAsync(
+            null, refresh: false, CancellationToken.None);
         Assert.True(degraded.Degraded);
         Assert.Equal(3, gitHub.StatusCallCount);
 
         gitHub.FailingPullRequestNumbers = [];
-        var repaired = await service.GetOpenPullRequestsAsync(null, refresh: false, CancellationToken.None);
+        var repaired = await service.GetOpenPullRequestsAsync(
+            null, refresh: false, CancellationToken.None);
 
         Assert.False(repaired.Degraded);
         // 3 from the first attempt plus exactly 1 retry, not 3 more.
@@ -1193,7 +1350,8 @@ public sealed class PullRequestReportServiceTests
         Assert.Equal(2, gitHub.StatusCallCount);
     }
 
-    private static PullRequestReportService CreateService(FakeGitHubGraphQlClient gitHub)
+    private static PullRequestReportService CreateService(
+        FakeGitHubGraphQlClient gitHub)
     {
         var services = new ServiceCollection();
         services.AddHybridCache();
@@ -1220,16 +1378,20 @@ public sealed class PullRequestReportServiceTests
         private int _listingCallCount;
         private int _statusCallCount;
 
-        public Func<string, CancellationToken, Task<GitHubOpenPullRequestsResult>> ListingFactory { get; init; } =
-            static (_, _) => Task.FromResult(new GitHubOpenPullRequestsResult([], false));
+        public Func<string, CancellationToken,
+            Task<GitHubOpenPullRequestsResult>> ListingFactory { get; init; } =
+            static (_, _) =>
+                Task.FromResult(new GitHubOpenPullRequestsResult([], false));
 
-        public IReadOnlyCollection<int> FailingPullRequestNumbers { get; set; } = [];
+        public IReadOnlyCollection<int> FailingPullRequestNumbers { get; set; }
+            = [];
 
         public int ListingCallCount => _listingCallCount;
 
         public int StatusCallCount => _statusCallCount;
 
-        public Task<GitHubOpenPullRequestsResult> GetOpenPullRequestsAsync(string owner, CancellationToken cancellationToken)
+        public Task<GitHubOpenPullRequestsResult> GetOpenPullRequestsAsync(
+            string owner, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _listingCallCount);
             return ListingFactory(owner, cancellationToken);
@@ -1244,25 +1406,31 @@ public sealed class PullRequestReportServiceTests
             if (FailingPullRequestNumbers.Contains(pullRequest.Number))
             {
                 return Task.FromException<GitHubPullRequestStatusDetails>(
-                    new GitHubQueryException("GitHub GraphQL query failed with HTTP 502."));
+                    new GitHubQueryException(
+                        "GitHub GraphQL query failed with HTTP 502."));
             }
 
-            return Task.FromResult(new GitHubPullRequestStatusDetails([], [], RequiresStatusChecks: false));
+            return Task.FromResult(new GitHubPullRequestStatusDetails(
+                [], [], RequiresStatusChecks: false));
         }
     }
 }
 ```
 
-`A_settled_status_survives_a_listing_refresh` expects 2 status calls, not 1: `refresh: true` disables reads on every key, including status. It proves the listing and status keys are separate entries rather than one bundle.
+`A_settled_status_survives_a_listing_refresh` expects 2 status calls, not 1:
+`refresh: true` disables reads on every key, including status. It proves the
+listing and status keys are separate entries rather than one bundle.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `dotnet test --filter FullyQualifiedName~PullRequestReportServiceTests`
-Expected: FAIL to compile — `PullRequestReportService` has no constructor taking `HybridCache`.
+Expected: FAIL to compile — `PullRequestReportService` has no constructor taking
+`HybridCache`.
 
 - [ ] **Step 3: Rewrite the service**
 
-Replace the entire contents of `src/GhPrApi/Services/PullRequestReportService.cs`:
+Replace the entire contents of
+`src/GhPrApi/Services/PullRequestReportService.cs`:
 
 ```csharp
 using System.Collections.Concurrent;
@@ -1340,16 +1508,21 @@ public sealed class PullRequestReportService : IPullRequestReportService
                 var pullRequest = listing.PullRequests[index];
                 try
                 {
-                    var details = await GetStatusDetailsAsync(pullRequest, flags, token).ConfigureAwait(false);
-                    enriched[index] = pullRequest with { StatusDetails = details };
+                    var details = await GetStatusDetailsAsync(
+                        pullRequest, flags, token).ConfigureAwait(false);
+                    enriched[index] =
+                        pullRequest with { StatusDetails = details };
                 }
                 catch (GitHubQueryException ex)
                 {
-                    // One PR's status failing must not discard the whole fetch. Nothing is
-                    // cached for this key, so a retry re-fetches only this one.
+                    // One PR's status failing must not discard the whole
+                    // fetch. Nothing is cached for this key, so a retry
+                    // re-fetches only this one.
                     var id = $"{pullRequest.RepositoryNameWithOwner}#{pullRequest.Number}";
-                    _logger.LogWarning(ex, "Status details unresolved for {PullRequest}.", id);
-                    enriched[index] = pullRequest with { StatusUnresolved = true };
+                    _logger.LogWarning(
+                        ex, "Status details unresolved for {PullRequest}.", id);
+                    enriched[index] =
+                        pullRequest with { StatusUnresolved = true };
                     unresolved.Add(id);
                 }
             }).ConfigureAwait(false);
@@ -1358,8 +1531,9 @@ public sealed class PullRequestReportService : IPullRequestReportService
             ? null
             : unresolved.Order(StringComparer.Ordinal).ToArray();
 
-        // The assembled report is deliberately not cached: it is derived from the parts above,
-        // and caching it would restore the all-or-nothing unit this split exists to remove.
+        // The assembled report is deliberately not cached: it is derived from
+        // the parts above, and caching it would restore the all-or-nothing
+        // unit this split exists to remove.
         return _builder.Build(owner, enriched, listing.Truncated, unresolvedIds);
     }
 
@@ -1382,12 +1556,17 @@ public sealed class PullRequestReportService : IPullRequestReportService
                     .GetPullRequestStatusDetailsAsync(state.PullRequest, token)
                     .ConfigureAwait(false);
             },
-            new HybridCacheEntryOptions { Expiration = pendingTtl, Flags = flags },
+            new HybridCacheEntryOptions
+            {
+                Expiration = pendingTtl,
+                Flags = flags,
+            },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        // HybridCache fixes entry options before the factory runs, so the TTL cannot depend on
-        // what was fetched. Write with the short TTL, then extend once if the checks turned out
-        // to be settled: two writes on a miss, none on a hit.
+        // HybridCache fixes entry options before the factory runs, so the TTL
+        // cannot depend on what was fetched. Write with the short TTL, then
+        // extend once if the checks turned out to be settled: two writes on a
+        // miss, none on a hit.
         if (fetched)
         {
             var ttl = StatusCacheTtl.For(_ciNormalizer.Normalize(details), pendingTtl);
@@ -1418,7 +1597,8 @@ In `src/GhPrApi/Program.cs`, delete the line:
 builder.Services.AddSingleton<PullRequestReportCoalescer>();
 ```
 
-`HybridCache` provides per-key stampede protection, which is what the coalescer was for — and now at per-PR granularity rather than per-report.
+`HybridCache` provides per-key stampede protection, which is what the coalescer
+was for — and now at per-PR granularity rather than per-report.
 
 - [ ] **Step 5: Run the service tests**
 
@@ -1427,12 +1607,15 @@ Expected: `Passed! - Failed: 0, Passed: 6`
 
 - [ ] **Step 6: Run the whole suite**
 
-Run: `dotnet test`
-Expected: `Passed! - Failed: 0, Passed: 99` — this task replaces the 5 old service tests with 6 new ones, so 98 - 5 + 6.
+Run: `dotnet test` Expected: `Passed! - Failed: 0, Passed: 99` — this task
+replaces the 5 old service tests with 6 new ones, so 98 - 5 + 6.
 
 - [ ] **Step 7: Verify the cancellation question from the spec**
 
-The spec leaves one item open: whether a per-caller `CancellationToken` can flow through `HybridCache` without one caller's disconnect aborting a fetch shared with others. Confirm `Concurrent_misses_hit_github_once` still passes when the first caller cancels:
+The spec leaves one item open: whether a per-caller `CancellationToken` can flow
+through `HybridCache` without one caller's disconnect aborting a fetch shared
+with others. Confirm `Concurrent_misses_hit_github_once` still passes when the
+first caller cancels:
 
 ```csharp
     [Fact]
@@ -1460,9 +1643,14 @@ The spec leaves one item open: whether a per-caller `CancellationToken` can flow
     }
 ```
 
-Run: `dotnet test --filter FullyQualifiedName~One_caller_cancelling_does_not_break_the_other`
+Run: `dotnet test --filter
+FullyQualifiedName~One_caller_cancelling_does_not_break_the_other`
 
-If it PASSES, keep the real token flowing and note in the commit that the audit's uncancellable-fan-out finding is closed. If it FAILS, change both `cancellationToken:` arguments in `GetOpenPullRequestsAsync` and `GetStatusDetailsAsync` to `CancellationToken.None`, delete this test, and record why in a comment. **Do not leave it failing.**
+If it PASSES, keep the real token flowing and note in the commit that the
+audit's uncancellable-fan-out finding is closed. If it FAILS, change both
+`cancellationToken:` arguments in `GetOpenPullRequestsAsync` and
+`GetStatusDetailsAsync` to `CancellationToken.None`, delete this test, and
+record why in a comment. **Do not leave it failing.**
 
 - [ ] **Step 8: Commit**
 
@@ -1476,6 +1664,7 @@ git commit -m "feat: split the fetch into per-listing and per-PR cache units"
 ### Task 7: Deployment, endpoint contract, and docs
 
 **Files:**
+
 - Modify: `Dockerfile`
 - Modify: `compose.yml`
 - Modify: `.env.example`
@@ -1483,6 +1672,7 @@ git commit -m "feat: split the fetch into per-listing and per-PR cache units"
 - Test: `tests/GhPrApi.Tests/EndpointTests.cs`
 
 **Interfaces:**
+
 - Consumes: everything above.
 - Produces: nothing further.
 
@@ -1494,7 +1684,8 @@ Append to `tests/GhPrApi.Tests/EndpointTests.cs`:
     [Fact]
     public async Task Degraded_report_is_200_with_the_unresolved_list()
     {
-        using var factory = CreateFactory(new FakeGitHubGraphQlClient { FailStatusForNumber = 1 });
+        using var factory = CreateFactory(
+            new FakeGitHubGraphQlClient { FailStatusForNumber = 1 });
         using var client = factory.CreateClient();
 
         var response = await client.GetAsync("/api/github/open-pull-requests");
@@ -1515,15 +1706,20 @@ Add to `FakeGitHubGraphQlClient` in that file:
 and make its `GetPullRequestStatusDetailsAsync` honour it:
 
 ```csharp
-        public Task<GitHubPullRequestStatusDetails> GetPullRequestStatusDetailsAsync(GitHubPullRequest pullRequest, CancellationToken cancellationToken)
+        public Task<GitHubPullRequestStatusDetails>
+            GetPullRequestStatusDetailsAsync(
+                GitHubPullRequest pullRequest,
+                CancellationToken cancellationToken)
         {
             if (FailStatusForNumber == pullRequest.Number)
             {
                 return Task.FromException<GitHubPullRequestStatusDetails>(
-                    new GitHubQueryException("GitHub GraphQL query failed with HTTP 502."));
+                    new GitHubQueryException(
+                        "GitHub GraphQL query failed with HTTP 502."));
             }
 
-            return Task.FromResult(new GitHubPullRequestStatusDetails([], [], RequiresStatusChecks: false));
+            return Task.FromResult(new GitHubPullRequestStatusDetails(
+                [], [], RequiresStatusChecks: false));
         }
 ```
 
@@ -1534,18 +1730,21 @@ Expected: FAIL — `FailStatusForNumber` does not exist yet.
 
 - [ ] **Step 3: Run the test to verify it passes**
 
-After Step 1's edits compile, the service from Task 6 already produces the degraded shape.
+After Step 1's edits compile, the service from Task 6 already produces the
+degraded shape.
 
 Run: `dotnet test --filter FullyQualifiedName~Degraded_report_is_200`
 Expected: `Passed! - Failed: 0, Passed: 1`
 
 - [ ] **Step 4: Give the container a writable cache directory**
 
-In `Dockerfile`, immediately after the `curl` install block and before `ENV ASPNETCORE_URLS`, add:
+In `Dockerfile`, immediately after the `curl` install block and before `ENV
+ASPNETCORE_URLS`, add:
 
 ```dockerfile
-# The image runs as uid 1654 (app); a freshly mounted volume is root-owned, so create and
-# chown the mount point before dropping privileges or the cache silently falls back to L1.
+# The image runs as uid 1654 (app); a freshly mounted volume is root-owned, so
+# create and chown the mount point before dropping privileges or the cache
+# silently falls back to L1.
 RUN mkdir -p /data && chown app:app /data
 VOLUME ["/data"]
 ```
@@ -1590,8 +1789,9 @@ docker run -d --name ghpr-cache-check -p 18097:8080 \
   -e GitHub__Owner=ivuorinen -e GitHub__Token=dummy \
   ghpr:cache-check
 sleep 8
-# Hit the REPORT endpoint, not /health/live. IDistributedCache is resolved lazily, so a
-# health check never touches the cache and /data stays empty whether or not it works.
+# Hit the REPORT endpoint, not /health/live. IDistributedCache is resolved
+# lazily, so a health check never touches the cache and /data stays empty
+# whether or not it works.
 curl -s -o /dev/null "http://localhost:18097/api/github/open-pull-requests"
 sleep 2
 docker exec ghpr-cache-check ls -l /data
@@ -1601,38 +1801,43 @@ docker exec ghpr-cache-check ls -l /data
 docker rm -f ghpr-cache-check && docker volume rm ghpr-cache-check
 ```
 
-Expected: `/data` contains `cache.db` owned by `app`, the warning count is `0`, and `cache.db`
-is still there after the restart.
+Expected: `/data` contains `cache.db` owned by `app`, the warning count is `0`,
+and `cache.db` is still there after the restart.
 
-A count of `1` means the durable tier fell back to in-memory. Read the logged exception before
-assuming it is the chown: the path in the message tells you whether `GitHub:CachePath` even
-pointed at `/data`. The image sets `ENV GitHub__CachePath=/data/cache.db` precisely because the
-code default is a relative `cache.db` that resolves under the read-only `/app`.
+A count of `1` means the durable tier fell back to in-memory. Read the logged
+exception before assuming it is the chown: the path in the message tells you
+whether `GitHub:CachePath` even pointed at `/data`. The image sets `ENV
+GitHub__CachePath=/data/cache.db` precisely because the code default is a
+relative `cache.db` that resolves under the read-only `/app`.
 
 - [ ] **Step 7: Update the docs**
 
 In `README.md`:
 
-Add to the configuration key table:
+Add to the configuration keys:
 
-| Key | Default | Description |
-|---|---:|---|
-| `GitHub:CachePath` | `cache.db` | SQLite file backing the durable cache tier. Set to `/data/cache.db` in the container. |
-| `GitHub:StatusCacheTtlSeconds` | `30` | TTL for a pull request whose checks are still running. A failing verdict uses twice this; an all-green verdict is cached for 6 hours. |
+- `GitHub:CachePath` (default `cache.db`): SQLite file backing the durable cache
+  tier. Set to `/data/cache.db` in the container.
+- `GitHub:StatusCacheTtlSeconds` (default `30`): TTL for a pull request whose
+  checks are still running. A failing verdict uses twice this; an all-green
+  verdict is cached for 6 hours.
 
-Change the `GitHub:CacheTtlSeconds` row's description to:
-`TTL for the repository and pull-request listing. Per-PR check status has its own adaptive TTL.`
+Change the `GitHub:CacheTtlSeconds` entry's description to: `TTL for the
+repository and pull-request listing. Per-PR check status has its own adaptive
+TTL.`
 
 Add after the JSON response section:
 
 ```markdown
-If some pull requests' check status cannot be fetched, the response is still `200` and
-carries `"degraded": true` plus `"unresolved": ["owner/repo#1"]`. Those pull requests
-report `"ci": "unknown"`. A total failure to list repositories is still `503`.
+If some pull requests' check status cannot be fetched, the response is still
+`200` and carries `"degraded": true` plus `"unresolved": ["owner/repo#1"]`.
+Those pull requests report `"ci": "unknown"`. A total failure to list
+repositories is still `503`.
 
-Results are cached in two tiers: an in-memory tier and a SQLite file at `GitHub:CachePath`
-that survives a restart. If that path is not writable the service logs a warning and runs
-in-memory only, so a missing volume costs a cold start rather than availability.
+Results are cached in two tiers: an in-memory tier and a SQLite file at
+`GitHub:CachePath` that survives a restart. If that path is not writable the
+service logs a warning and runs in-memory only, so a missing volume costs a
+cold start rather than availability.
 ```
 
 Add to the Coolify section's environment block:
@@ -1659,43 +1864,54 @@ zizmor -p .github/workflows
 checkov -d . --compact --quiet | grep -E 'Passed checks|Failed checks'
 ```
 
-Expected: `Passed: 100` (or `101` if the cancellation test from Task 6 Step 7 was kept); locked restore succeeds; docker builds; hadolint silent; zizmor reports no findings; checkov shows `Failed checks: 0` twice.
+Expected: `Passed: 100` (or `101` if the cancellation test from Task 6 Step 7
+was kept); locked restore succeeds; docker builds; hadolint silent; zizmor
+reports no findings; checkov shows `Failed checks: 0` twice.
 
 - [ ] **Step 9: Commit**
 
 ```bash
 git add -A
-git commit -m "feat: persist the cache to a mounted volume and document the degraded contract"
+git commit -m "feat: persist the cache to a mounted volume and document the \
+degraded contract"
 ```
 
 ---
 
 ## Self-Review
 
-**Spec coverage:**
+**Spec coverage** (spec section: task):
 
-| Spec section | Task |
-| --- | --- |
-| Cache units, keys, `headSha` | 3, 6 |
-| Adaptive TTL (pending / failing / settled) | 2, 6 |
-| `SqliteDistributedCache` | 1 |
-| HybridCache L1+L2 wiring, fail-open | 5 |
-| Report not cached; `generatedAt` becomes live | 6 |
-| `refresh=true` bypasses both tiers | 6 |
-| Cancellation open question | 6, Step 7 |
-| Listing failure still 503 | unchanged; covered by the existing `Json_reports_503_problem_details_when_github_is_unreachable` |
-| Degraded contract, `Ci.Unknown`, sort rank, HTML note | 4 |
-| `Degraded` / `Truncated` independence | 4, Step 4 |
-| Config keys + validation | 5, 7 |
-| Dockerfile `/data` chown, compose volume | 7 |
-| Ceilings as `ponytail:` comments | 1, 2 |
-| Tests 1-8 from the spec | 1, 2, 6, 6, 6, 6, 6, 7 |
+- Cache units, keys, `headSha`: 3, 6
+- Adaptive TTL (pending / failing / settled): 2, 6
+- `SqliteDistributedCache`: 1
+- HybridCache L1+L2 wiring, fail-open: 5
+- Report not cached; `generatedAt` becomes live: 6
+- `refresh=true` bypasses both tiers: 6
+- Cancellation open question: 6, Step 7
+- Listing failure still 503: unchanged; covered by the existing
+  `Json_reports_503_problem_details_when_github_is_unreachable`
+- Degraded contract, `Ci.Unknown`, sort rank, HTML note: 4
+- `Degraded` / `Truncated` independence: 4, Step 4
+- Config keys + validation: 5, 7
+- Dockerfile `/data` chown, compose volume: 7
+- Ceilings as `ponytail:` comments: 1, 2
+- Tests 1-8 from the spec: 1, 2, 6, 6, 6, 6, 6, 7
 
 No gaps.
 
-**Placeholder scan:** none. Every code step carries complete code; every run step carries an exact command and expected output. Task 6 Step 7 is a conditional, but both branches are fully specified with a required resolution.
+**Placeholder scan:** none. Every code step carries complete code; every run
+step carries an exact command and expected output. Task 6 Step 7 is a
+conditional, but both branches are fully specified with a required resolution.
 
-**Type consistency:** `Build(owner, prs, truncated, unresolved)` is defined in Task 4 and called with four arguments in Task 6. `StatusCacheTtl.For(string, TimeSpan)` is defined in Task 2 and called in Task 6. `HeadRefOid` / `StatusUnresolved` are added in Task 3 and used in Tasks 4 and 6. `RequiredStatusCheckNames` becomes `IReadOnlyList<string>` in Task 3, and every construction site listed in Task 3 Step 5 is updated to match. **Test-count arithmetic**, corrected during this review (the first draft drifted after Task 2):
+**Type consistency:** `Build(owner, prs, truncated, unresolved)` is defined in
+Task 4 and called with four arguments in Task 6. `StatusCacheTtl.For(string,
+TimeSpan)` is defined in Task 2 and called in Task 6. `HeadRefOid` /
+`StatusUnresolved` are added in Task 3 and used in Tasks 4 and 6.
+`RequiredStatusCheckNames` becomes `IReadOnlyList<string>` in Task 3, and every
+construction site listed in Task 3 Step 5 is updated to match. **Test-count
+arithmetic**, corrected during this review (the first draft drifted after Task
+2):
 
 | After task | Change | Total |
 | --- | --- | ---: |
@@ -1710,8 +1926,9 @@ No gaps.
 
 Task 6 Step 7 adds one more if the cancellation test is kept, giving 101.
 
-**Fixture correctness:** `TestPullRequests.Create` defaults `repositoryNameWithOwner` to
-`"ivuorinen/example"`, so the `"ivuorinen/example#2"` assertions in Task 6 are right. That
-file constructs `GitHubPullRequest` with *named* arguments and builds
-`RequiredStatusCheckNames` from a `HashSet`, so Task 3 Step 5 spells out both edits
-explicitly rather than saying "add it positionally".
+**Fixture correctness:** `TestPullRequests.Create` defaults
+`repositoryNameWithOwner` to `"ivuorinen/example"`, so the
+`"ivuorinen/example#2"` assertions in Task 6 are right. That file constructs
+`GitHubPullRequest` with *named* arguments and builds `RequiredStatusCheckNames`
+from a `HashSet`, so Task 3 Step 5 spells out both edits explicitly rather than
+saying "add it positionally".
