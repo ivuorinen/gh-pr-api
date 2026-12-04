@@ -8,8 +8,8 @@ public sealed class HtmlReportFormatter
 {
     // Every colour is a custom property so the dark override sets values, not selectors --
     // duplicating the selector list in the media query is where a missed colour hides.
-    // Ratios in the comments are WCAG relative luminance against the matching background;
-    // text needs 4.5:1 (SC 1.4.3), the focus outline 3:1 as a non-text component (SC 1.4.11).
+    // Ratios in the comments are WCAG relative luminance against the matching background.
+    // Text needs 4.5:1 (SC 1.4.3), the focus outline 3:1 as a non-text component (SC 1.4.11).
     private const string Style = """
         <style>
             :root {
