@@ -69,19 +69,9 @@ public sealed partial class DependencyNameDetector
         var dependabotMatch = DependabotBranchRegex().Match(normalized);
         if (dependabotMatch.Success)
         {
-            // dependabot/<ecosystem>/<directory>/<dependency>-<version>, the directory present
-            // only for a manifest outside the root. Keep the last segment, plus its npm scope
-            // ("@types/node") or, for a GitHub Action, which is always owner/name, its owner
-            // ("actions/checkout"). Another ecosystem's owner/name dependency, such as a Go module
-            // or a Docker image in a namespace, cannot be told from a directory and loses its
-            // owner here, which is why Detect reads Dependabot's title first.
-            var segments = dependabotMatch.Groups["dependency"].Value.Split('/');
-            var keepsOwner = segments.Length > 1
-                && (segments[^2].StartsWith('@')
-                    || dependabotMatch.Groups["ecosystem"].Value.Equals("github_actions", StringComparison.OrdinalIgnoreCase));
-            var dependency = keepsOwner
-                ? $"{segments[^2]}/{segments[^1]}"
-                : segments[^1];
+            var dependency = DependabotDependency(
+                dependabotMatch.Groups["ecosystem"].Value,
+                dependabotMatch.Groups["dependency"].Value.Split('/'));
 
             // The version can be a bare number here ("node-20", "checkout-5").
             return NameOrNull(DependabotVersionSuffixRegex().Replace(Spell(dependency), string.Empty));
@@ -104,6 +94,37 @@ public sealed partial class DependencyNameDetector
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The dependency in a Dependabot branch, without the manifest directory in front of it.
+    /// </summary>
+    /// <remarks>
+    /// The branch is dependabot/&lt;ecosystem&gt;/&lt;directory&gt;/&lt;dependency&gt;-&lt;version&gt;,
+    /// the directory present only for a manifest outside the root, so a dependency keeps more
+    /// than its last segment only where its own name can be told from a directory. A Go module
+    /// path starts with a domain ("github.com/foo/bar"), an element with a dot after its first
+    /// character, which Go requires of a module path's first element; reduced to "bar", two
+    /// modules ending in /bar would share a report name. A manifest directory with such a dot in
+    /// its name ("cmd.tools") is taken for the domain and stays in the name. An npm
+    /// package keeps its scope ("@types/node"), and a GitHub Action, always owner/name, its owner
+    /// ("actions/checkout"). A Docker image in a namespace cannot be told from a directory and
+    /// loses its namespace here, which is why Detect reads Dependabot's title first.
+    /// </remarks>
+    private static string DependabotDependency(string ecosystem, string[] segments)
+    {
+        if (ecosystem.Equals("go_modules", StringComparison.OrdinalIgnoreCase))
+        {
+            var module = Array.FindIndex(segments, static segment => segment.IndexOf('.') > 0);
+            return string.Join('/', segments[(module >= 0 ? module : segments.Length - 1)..]);
+        }
+
+        var keepsOwner = segments.Length > 1
+            && (segments[^2].StartsWith('@')
+                || ecosystem.Equals("github_actions", StringComparison.OrdinalIgnoreCase));
+        return keepsOwner
+            ? $"{segments[^2]}/{segments[^1]}"
+            : segments[^1];
     }
 
     private static string? DetectFromTitle(string title)

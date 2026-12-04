@@ -107,6 +107,10 @@ public sealed class DependencyNameDetectorTests
     [InlineData("dependabot/npm_and_yarn/@types/node-20.1.0", "@types/node")]
     [InlineData("dependabot/github_actions/actions/checkout-5", "actions/checkout")]
     [InlineData("dependabot/github_actions/.github/actions/setup/actions/checkout-5", "actions/checkout")]
+    [InlineData("dependabot/go_modules/github.com/foo/bar-1.2.3", "github.com/foo/bar")]
+    [InlineData("dependabot/go_modules/tools/github.com/foo/bar-1.2.3", "github.com/foo/bar")]
+    [InlineData("dependabot/go_modules/golang.org/x/net-0.17.0", "golang.org/x/net")]
+    [InlineData("dependabot/go_modules/.config/lint/github.com/foo/bar/v2-2.0.1", "github.com/foo/bar/v2")]
     public void Detect_strips_the_manifest_directory_from_a_dependabot_branch(string branch, string expected)
     {
         var pr = TestPullRequests.Create() with { Title = "chore(deps): dependency update", Author = new("dependabot", "Bot"), HeadRefName = branch };
