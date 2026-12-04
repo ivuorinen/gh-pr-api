@@ -161,28 +161,8 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
         {
             var remainingRepositories = repositoryLimit - repositoriesRead;
             var currentPageSize = Math.Min(repoPageSize, remainingRepositories);
-
-            var response = await ExecuteAsync<OpenPullRequestsData>(
-                OpenPullRequestsQuery,
-                new
-                {
-                    owner,
-                    repoCursor,
-                    repoPageSize = currentPageSize,
-                    prLimit,
-                },
-                cancellationToken).ConfigureAwait(false);
-
-            var repositories = response.RepositoryOwner?.Repositories;
-            if (repositories is null)
-            {
-                // GitHub answers an unknown login with a null repositoryOwner, HTTP 200 and no
-                // errors array, so this is the only place a misspelled, renamed or deleted owner
-                // can be detected. Returning an empty result would make that misconfiguration
-                // byte-identical to a legitimate "no open PRs" -- permanently green, permanently
-                // empty, with nothing for an operator to notice.
-                throw new GitHubQueryException($"GitHub owner '{owner}' was not found.");
-            }
+            var repositories = await GetRepositoryPageAsync(owner, repoCursor, currentPageSize, prLimit, cancellationToken)
+                .ConfigureAwait(false);
 
             foreach (var repository in repositories.Nodes.Where(static node => node is not null).Cast<RepositoryNode>())
             {
@@ -230,28 +210,66 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
             cancellationToken).ConfigureAwait(false);
 
         var contexts = response.Repository?.PullRequest?.StatusCheckRollup?.Contexts;
-        var nodes = contexts?.Nodes ?? [];
-        var checks = nodes
-            .Where(static node => node is not null)
-            .Cast<StatusCheckNode>()
-            .Select(static node =>
-            {
-                var displayName = !string.IsNullOrWhiteSpace(node.Name)
-                    ? node.Name
-                    : node.Context ?? string.Empty;
-
-                return new GitHubStatusCheck(
-                    node.TypeName,
-                    displayName,
-                    node.Status,
-                    node.Conclusion,
-                    node.State,
-                    node.IsRequired);
-            })
-            .Where(static check => !string.IsNullOrWhiteSpace(check.DisplayName))
-            .ToArray();
-
         var branchProtectionRule = response.Repository?.Ref?.BranchProtectionRule;
+
+        return new GitHubPullRequestStatusDetails(
+            MapStatusChecks(contexts),
+            // RequiredNames de-duplicates case-insensitively; the array keeps that result while
+            // staying serializable, which IReadOnlySet is not under System.Text.Json.
+            RequiredNames(branchProtectionRule).ToArray(),
+            branchProtectionRule?.RequiresStatusChecks == true,
+            ChecksTruncated: contexts?.PageInfo?.HasNextPage == true);
+    }
+
+    private async Task<RepositoryConnection> GetRepositoryPageAsync(
+        string owner,
+        string? repoCursor,
+        int repoPageSize,
+        int prLimit,
+        CancellationToken cancellationToken)
+    {
+        var response = await ExecuteAsync<OpenPullRequestsData>(
+            OpenPullRequestsQuery,
+            new
+            {
+                owner,
+                repoCursor,
+                repoPageSize,
+                prLimit,
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        // GitHub answers an unknown login with a null repositoryOwner, HTTP 200 and no errors
+        // array, so this is the only place a misspelled, renamed or deleted owner can be
+        // detected. Returning an empty result would make that misconfiguration byte-identical to
+        // a legitimate "no open PRs" -- permanently green, permanently empty, with nothing for
+        // an operator to notice.
+        return response.RepositoryOwner?.Repositories
+            ?? throw new GitHubQueryException($"GitHub owner '{owner}' was not found.");
+    }
+
+    private static GitHubStatusCheck[] MapStatusChecks(StatusCheckContextConnection? contexts) => (contexts?.Nodes ?? [])
+        .Where(static node => node is not null)
+        .Cast<StatusCheckNode>()
+        .Select(static node =>
+        {
+            var displayName = !string.IsNullOrWhiteSpace(node.Name)
+                ? node.Name
+                : node.Context ?? string.Empty;
+
+            return new GitHubStatusCheck(
+                node.TypeName,
+                displayName,
+                node.Status,
+                node.Conclusion,
+                node.State,
+                node.IsRequired);
+        })
+        .Where(static check => !string.IsNullOrWhiteSpace(check.DisplayName))
+        .ToArray();
+
+    private static HashSet<string> RequiredNames(BranchProtectionRuleNode? branchProtectionRule)
+    {
         var requiredNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var context in branchProtectionRule?.RequiredStatusCheckContexts ?? [])
@@ -270,13 +288,7 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
             }
         }
 
-        return new GitHubPullRequestStatusDetails(
-            checks,
-            // The HashSet above de-duplicates case-insensitively; the array keeps that result
-            // while staying serializable, which IReadOnlySet is not under System.Text.Json.
-            requiredNames.ToArray(),
-            branchProtectionRule?.RequiresStatusChecks == true,
-            ChecksTruncated: contexts?.PageInfo?.HasNextPage == true);
+        return requiredNames;
     }
 
     private async Task<TData> ExecuteAsync<TData>(

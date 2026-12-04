@@ -73,16 +73,38 @@ public sealed class PullRequestReportService
                 },
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        var enriched = new GitHubPullRequest[listing.PullRequests.Count];
+        var (enriched, unresolvedIds) = await AddStatusDetailsAsync(listing.PullRequests, flags, cancellationToken)
+            .ConfigureAwait(false);
+
+        // The assembled report is deliberately not cached: it is derived from the parts above,
+        // and caching it would restore the all-or-nothing unit this split exists to remove.
+        // Past MaxStatusRequestsPerReport, statuses were not fetched at all.
+        var truncated = listing.Truncated
+            || listing.PullRequests.Count > MaxStatusRequestsPerReport
+            || enriched.Any(static pullRequest => pullRequest.StatusDetails?.ChecksTruncated == true);
+
+        return _builder.Build(owner, enriched, truncated, unresolvedIds);
+    }
+
+    /// <summary>
+    /// Each pull request with its status details, in listing order, and the sorted ids of the
+    /// ones whose status could not be fetched (null when there are none).
+    /// </summary>
+    private async Task<(GitHubPullRequest[] Enriched, string[]? UnresolvedIds)> AddStatusDetailsAsync(
+        IReadOnlyList<GitHubPullRequest> pullRequests,
+        HybridCacheEntryFlags flags,
+        CancellationToken cancellationToken)
+    {
+        var enriched = new GitHubPullRequest[pullRequests.Count];
         var unresolved = new ConcurrentBag<string>();
-        var statusBudget = Math.Min(listing.PullRequests.Count, MaxStatusRequestsPerReport);
+        var statusBudget = Math.Min(pullRequests.Count, MaxStatusRequestsPerReport);
 
         // Past the budget the pull request keeps its listing data and reports ci: unknown. That
         // is `truncated`, not `degraded`: nothing failed, the work was simply not attempted, and
         // the two flags mean different things to a caller.
-        for (var index = statusBudget; index < listing.PullRequests.Count; index++)
+        for (var index = statusBudget; index < pullRequests.Count; index++)
         {
-            enriched[index] = listing.PullRequests[index] with { StatusUnresolved = true };
+            enriched[index] = pullRequests[index] with { StatusUnresolved = true };
         }
 
         await Parallel.ForEachAsync(
@@ -94,7 +116,7 @@ public sealed class PullRequestReportService
             },
             async (index, token) =>
             {
-                var pullRequest = listing.PullRequests[index];
+                var pullRequest = pullRequests[index];
                 try
                 {
                     var details = await GetStatusDetailsAsync(pullRequest, flags, token).ConfigureAwait(false);
@@ -115,13 +137,7 @@ public sealed class PullRequestReportService
             ? null
             : unresolved.Order(StringComparer.Ordinal).ToArray();
 
-        // The assembled report is deliberately not cached: it is derived from the parts above,
-        // and caching it would restore the all-or-nothing unit this split exists to remove.
-        var truncated = listing.Truncated
-            || statusBudget < listing.PullRequests.Count
-            || enriched.Any(static pullRequest => pullRequest.StatusDetails?.ChecksTruncated == true);
-
-        return _builder.Build(owner, enriched, truncated, unresolvedIds);
+        return (enriched, unresolvedIds);
     }
 
     private static string ResolveOwner(string? ownerOverride, string configuredOwner)

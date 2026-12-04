@@ -16,7 +16,7 @@ using Xunit;
 
 namespace GhPrApi.Tests;
 
-public sealed class GitHubGraphQlClientTests
+public sealed partial class GitHubGraphQlClientTests
 {
     // GitHub's GraphQL API statically rejects queries requesting more than 500,000 possible
     // nodes -- this is a hard ceiling guard, not a performance guarantee (GitHub's backend can
@@ -342,169 +342,54 @@ public sealed class GitHubGraphQlClientTests
         Assert.Equal(0, handler.CallCount);
     }
 
-    [Fact]
-    public async Task GetPullRequestStatusDetailsAsync_maps_check_runs_and_status_contexts()
-    {
-        // CheckRun carries `name`, StatusContext carries `context`, and a node with neither is
-        // unusable. Nothing covered this mapping before.
-        const string response = """
-            {
-                "data": {
-                    "repository": {
-                        "ref": { "branchProtectionRule": null },
-                        "pullRequest": {
-                            "statusCheckRollup": {
-                                "contexts": {
-                                    "nodes": [
-                                        { "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS", "isRequired": true },
-                                        { "__typename": "StatusContext", "context": "legacy/ci", "state": "SUCCESS", "isRequired": false },
-                                        { "__typename": "CheckRun", "name": "", "status": "COMPLETED", "conclusion": "SUCCESS", "isRequired": true }
-                                    ]
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            """;
-        var handler = new FakeHttpMessageHandler((_, _) => JsonResponse(response));
-        var client = CreateClient(handler);
-
-        var details = await client.GetPullRequestStatusDetailsAsync(TestPullRequests.Create(), CancellationToken.None);
-
-        Assert.Equal(["build", "legacy/ci"], details.StatusChecks.Select(static check => check.DisplayName));
-        Assert.True(details.StatusChecks[0].IsRequired);
-        Assert.False(details.StatusChecks[1].IsRequired);
-    }
-
-    [Fact]
-    public async Task GetPullRequestStatusDetailsAsync_merges_both_required_check_sources()
-    {
-        // GitHub populates requiredStatusCheckContexts (strings) or requiredStatusChecks
-        // (objects) depending on how the rule was created, and casing between them is not
-        // guaranteed. Both feed one case-insensitive set.
-        const string response = """
-            {
-                "data": {
-                    "repository": {
-                        "ref": {
-                            "branchProtectionRule": {
-                                "requiresStatusChecks": true,
-                                "requiredStatusCheckContexts": ["Build"],
-                                "requiredStatusChecks": [ { "context": "build" }, { "context": "test" } ]
-                            }
-                        },
-                        "pullRequest": { "statusCheckRollup": null }
-                    }
-                }
-            }
-            """;
-        var handler = new FakeHttpMessageHandler((_, _) => JsonResponse(response));
-        var client = CreateClient(handler);
-
-        var details = await client.GetPullRequestStatusDetailsAsync(TestPullRequests.Create(), CancellationToken.None);
-
-        Assert.True(details.RequiresStatusChecks);
-        Assert.Equal(2, details.RequiredStatusCheckNames.Count);
-        Assert.Contains("test", details.RequiredStatusCheckNames, StringComparer.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public async Task GetPullRequestStatusDetailsAsync_handles_a_repository_with_no_branch_protection()
-    {
-        const string response = """
-            {
-                "data": {
-                    "repository": {
-                        "ref": null,
-                        "pullRequest": { "statusCheckRollup": { "contexts": { "nodes": [] } } }
-                    }
-                }
-            }
-            """;
-        var handler = new FakeHttpMessageHandler((_, _) => JsonResponse(response));
-        var client = CreateClient(handler);
-
-        var details = await client.GetPullRequestStatusDetailsAsync(TestPullRequests.Create(), CancellationToken.None);
-
-        Assert.False(details.RequiresStatusChecks);
-        Assert.Empty(details.RequiredStatusCheckNames);
-        Assert.Empty(details.StatusChecks);
-    }
-
-    [Fact]
-    public async Task GetPullRequestStatusDetailsAsync_reports_when_more_checks_exist_than_were_read()
-    {
-        // The context limit cannot exceed GitHub's page size of 100, so a PR with more checks is
-        // always read in part. The query has to ask whether it was, or nothing downstream knows.
-        const string response = """
-            {
-                "data": {
-                    "repository": {
-                        "ref": null,
-                        "pullRequest": {
-                            "statusCheckRollup": {
-                                "contexts": { "pageInfo": { "hasNextPage": true }, "nodes": [] }
-                            }
-                        }
-                    }
-                }
-            }
-            """;
-        string? query = null;
-        var handler = new FakeHttpMessageHandler(body =>
+    // Serialized rather than written as a raw string literal, which Lizard misreads: it measured
+    // the raw-string version of this helper at well past its length.
+    private static string RepositoryPageResponse(string repoName, bool hasNextPage, string? endCursor, bool prHasNextPage = false) =>
+        JsonSerializer.Serialize(new
         {
-            using var request = JsonDocument.Parse(body);
-            query = request.RootElement.GetProperty("query").GetString();
-            return JsonResponse(response);
-        });
-        var client = CreateClient(handler);
-
-        var details = await client.GetPullRequestStatusDetailsAsync(TestPullRequests.Create(), CancellationToken.None);
-
-        Assert.True(details.ChecksTruncated);
-        Assert.Matches(@"contexts\(first: \$contextLimit\) \{\s+pageInfo \{\s+hasNextPage", query);
-    }
-
-    private static string RepositoryPageResponse(string repoName, bool hasNextPage, string? endCursor, bool prHasNextPage = false) => $$"""
-        {
-            "data": {
-                "repositoryOwner": {
-                    "repositories": {
-                        "pageInfo": { "hasNextPage": {{(hasNextPage ? "true" : "false")}}, "endCursor": {{(endCursor is null ? "null" : $"\"{endCursor}\"")}} },
-                        "nodes": [
+            data = new
+            {
+                repositoryOwner = new
+                {
+                    repositories = new
+                    {
+                        pageInfo = new { hasNextPage, endCursor },
+                        nodes = new[]
+                        {
+                            new
                             {
-                                "name": "{{repoName}}",
-                                "nameWithOwner": "ivuorinen/{{repoName}}",
-                                "owner": { "login": "ivuorinen" },
-                                "pullRequests": {
-                                    "pageInfo": { "hasNextPage": {{(prHasNextPage ? "true" : "false")}} },
-                                    "nodes": [
-                                        {
-                                            "id": "PR_{{repoName}}",
-                                            "number": 1,
-                                            "title": "Add feature",
-                                            "url": "https://github.com/ivuorinen/{{repoName}}/pull/1",
-                                            "createdAt": "2026-07-06T10:00:00Z",
-                                            "isDraft": false,
-                                            "reviewDecision": null,
-                                            "mergeStateStatus": "CLEAN",
-                                            "mergeable": "MERGEABLE",
-                                            "headRefName": "feature/example",
-                                            "headRefOid": "abc123def456",
-                                            "baseRefName": "main",
-                                            "author": { "login": "ivuorinen", "__typename": "User" },
-                                            "labels": { "nodes": [] }
-                                        }
-                                    ]
-                                }
-                            }
-                        ]
-                    }
-                }
-            }
-        }
-        """;
+                                name = repoName,
+                                nameWithOwner = $"ivuorinen/{repoName}",
+                                owner = new { login = "ivuorinen" },
+                                pullRequests = new
+                                {
+                                    pageInfo = new { hasNextPage = prHasNextPage },
+                                    nodes = new[] { PullRequestNode(repoName) },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        });
+
+    private static object PullRequestNode(string repoName) => new
+    {
+        id = $"PR_{repoName}",
+        number = 1,
+        title = "Add feature",
+        url = $"https://github.com/ivuorinen/{repoName}/pull/1",
+        createdAt = "2026-07-06T10:00:00Z",
+        isDraft = false,
+        reviewDecision = (string?)null,
+        mergeStateStatus = "CLEAN",
+        mergeable = "MERGEABLE",
+        headRefName = "feature/example",
+        headRefOid = "abc123def456",
+        baseRefName = "main",
+        author = new { login = "ivuorinen", __typename = "User" },
+        labels = new { nodes = Array.Empty<object>() },
+    };
 
     private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
     {
