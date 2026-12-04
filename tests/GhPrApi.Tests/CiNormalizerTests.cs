@@ -103,10 +103,16 @@ public sealed class CiNormalizerTests
         Assert.Equal(NormalizedValues.Ci.Pending, _normalizer.Normalize(details));
     }
 
+    // TheoryData, not InlineData: the expected values are properties, not compile-time constants.
+    public static TheoryData<bool, string, string> TruncatedFirstPages { get; } = new()
+    {
+        { false, "SUCCESS", NormalizedValues.Ci.Pending },
+        { true, "SUCCESS", NormalizedValues.Ci.Pending },
+        { false, "FAILURE", NormalizedValues.Ci.Failing },
+    };
+
     [Theory]
-    [InlineData(false, "SUCCESS", NormalizedValues.Ci.Pending)]
-    [InlineData(true, "SUCCESS", NormalizedValues.Ci.Pending)]
-    [InlineData(false, "FAILURE", NormalizedValues.Ci.Failing)]
+    [MemberData(nameof(TruncatedFirstPages))]
     public void Normalize_never_passes_a_green_first_page_when_more_checks_exist(
         bool isRequired,
         string conclusion,
