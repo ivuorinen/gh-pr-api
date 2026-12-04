@@ -298,7 +298,10 @@ volumes:
 ```
 
 Coolify needs a matching persistent volume so `/data` survives redeploys.
-Without it the service still runs, L1-only, with the warning logged.
+Without it the image's `VOLUME ["/data"]` gives the container an anonymous
+volume, which Docker fills from the image's `/data` and so leaves owned by
+`app`: the service keeps both tiers, but the SQLite file lasts only as long as
+that volume.
 
 ## Testing
 

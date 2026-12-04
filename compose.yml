@@ -12,8 +12,9 @@ services:
     # local development, use the `docker run -p` flow in README.md instead.
     expose:
       - "8080"
-    # Durable cache tier. Without this the service still runs, in-memory only,
-    # and logs a warning; a redeploy then costs a full cold fetch.
+    # Durable cache tier. Without this the cache still works, in an anonymous
+    # volume Docker creates for the container, but lasts only as long as that
+    # volume; a redeploy that gets a new one costs a full cold fetch.
     volumes:
       - gh-pr-api-cache:/data
     environment:

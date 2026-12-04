@@ -251,9 +251,9 @@ starting over. `?refresh=true` is the exception: it skips every cached read and
 re-queries everything.
 
 The second tier is a SQLite file at `GitHub:CachePath`, so cached work survives
-a restart or redeploy. If that path is not writable the service logs a warning
-once and runs with the in-memory tier only: a missing volume costs a cold start,
-never availability.
+a restart, and a redeploy too when that path is on a persistent volume. If the
+path is not writable the service logs a warning once and runs with the in-memory
+tier only: an unusable cache costs a cold start, never availability.
 
 ### Markdown response
 
@@ -535,8 +535,9 @@ GitHub__StatusCacheTtlSeconds=30
 ```
 
 Add a Coolify persistent volume mapped to `/data` so the cache survives
-redeploys. Without it the service still runs, logs one warning, and pays a full
-cold fetch after every deploy.
+redeploys. Without one the service still writes its cache to `/data`, in an
+anonymous volume Docker creates for the container: the cache lasts only as long
+as that volume, and a deploy that gets a new one starts with a full cold fetch.
 
 If the GHCR package is private, configure Coolify with registry credentials. If
 the package is public, no registry credentials are required.
