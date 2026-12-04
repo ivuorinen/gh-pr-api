@@ -34,10 +34,11 @@ public sealed class SqliteDistributedCache : IDistributedCache
     // accepts an older shape — every write would then fail into the fail-open catch, leaving a
     // permanently dead tier whose only symptom is log noise. The file is disposable, so a
     // mismatch drops the table rather than migrating it.
-    // A string, because PRAGMA arguments cannot be parameterised: EnsureSchema splices it into
-    // its DDL as a constant interpolation, which keeps CommandText a compile-time constant.
-    private const string SchemaVersionText = "1";
-    private static readonly int SchemaVersion = int.Parse(SchemaVersionText, CultureInfo.InvariantCulture);
+    // EnsureSchema writes the same number into its DDL as a literal, and the two have to agree:
+    // PRAGMA arguments cannot be parameterised, and SQL text that is not a plain literal reads to
+    // static analysis as SQL built at runtime. A mismatch would discard the cache on every start,
+    // which Entries_survive_a_new_instance_over_the_same_file catches.
+    private const int SchemaVersion = 1;
 
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
@@ -203,9 +204,8 @@ public sealed class SqliteDistributedCache : IDistributedCache
     {
         using var command = connection.CreateCommand();
 
-        // A constant interpolated string: its only hole is a const string, so the whole text is a
-        // compile-time constant and static analysis does not read it as SQL built at runtime.
-        command.CommandText = $"""
+        // user_version is SchemaVersion, written out: see the comment there.
+        command.CommandText = """
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS cache (
                 key        TEXT    PRIMARY KEY,
@@ -213,7 +213,7 @@ public sealed class SqliteDistributedCache : IDistributedCache
                 expires_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS ix_cache_expires_at ON cache (expires_at);
-            PRAGMA user_version = {SchemaVersionText};
+            PRAGMA user_version = 1;
             """;
         command.ExecuteNonQuery();
     }
