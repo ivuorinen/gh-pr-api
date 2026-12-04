@@ -11,11 +11,12 @@ public sealed class DependencyNameDetectorTests
     [Fact]
     public void Detect_reads_dependabot_dependency_from_branch()
     {
-        var pr = TestPullRequests.Create(
-            title: "Bump actions/checkout from 4 to 5",
-            authorLogin: "dependabot[bot]",
-            authorType: "Bot",
-            headRefName: "dependabot/github_actions/actions/checkout-5");
+        var pr = TestPullRequests.Create() with
+        {
+            Title = "Bump actions/checkout from 4 to 5",
+            Author = new("dependabot[bot]", "Bot"),
+            HeadRefName = "dependabot/github_actions/actions/checkout-5",
+        };
 
         var result = _detector.Detect(pr, isRobot: true);
 
@@ -31,7 +32,7 @@ public sealed class DependencyNameDetectorTests
     [InlineData("dependabot/nuget/src/GhPrApi/Microsoft.Extensions.Caching.Hybrid-11.0.1", "chore: Bump Microsoft.Extensions.Caching.Hybrid from 10.8.0 to 11.0.1", "Microsoft.Extensions.Caching.Hybrid")]
     public void Detect_reads_dependabot_dependency_from_title_not_manifest_directory(string branch, string title, string expected)
     {
-        var pr = TestPullRequests.Create(title: title, authorLogin: "dependabot", authorType: "Bot", headRefName: branch);
+        var pr = TestPullRequests.Create() with { Title = title, Author = new("dependabot", "Bot"), HeadRefName = branch };
 
         var result = _detector.Detect(pr, isRobot: true);
 
@@ -50,7 +51,7 @@ public sealed class DependencyNameDetectorTests
     [InlineData("dependabot/pip/typing_extensions-4.12.0", "Bump typing_extensions from 4.11.0 to 4.12.0", "typing-extensions")]
     public void Detect_takes_a_name_from_a_title_without_the_branch_only_strips(string branch, string title, string expected)
     {
-        var pr = TestPullRequests.Create(title: title, authorLogin: "dependabot", authorType: "Bot", headRefName: branch);
+        var pr = TestPullRequests.Create() with { Title = title, Author = new("dependabot", "Bot"), HeadRefName = branch };
 
         var result = _detector.Detect(pr, isRobot: true);
 
@@ -69,8 +70,8 @@ public sealed class DependencyNameDetectorTests
         string dependabotTitle,
         string renovateBranch)
     {
-        var dependabot = TestPullRequests.Create(title: dependabotTitle, authorLogin: "dependabot", authorType: "Bot", headRefName: dependabotBranch);
-        var renovate = TestPullRequests.Create(title: "chore(deps): update dependency", authorLogin: "renovate", authorType: "Bot", headRefName: renovateBranch);
+        var dependabot = TestPullRequests.Create() with { Title = dependabotTitle, Author = new("dependabot", "Bot"), HeadRefName = dependabotBranch };
+        var renovate = TestPullRequests.Create() with { Title = "chore(deps): update dependency", Author = new("renovate", "Bot"), HeadRefName = renovateBranch };
 
         Assert.Equal(_detector.Detect(renovate, isRobot: true).Name, _detector.Detect(dependabot, isRobot: true).Name);
     }
@@ -92,7 +93,7 @@ public sealed class DependencyNameDetectorTests
     [InlineData("renovate/eslint-10.0.0", "eslint")]
     public void Detect_tells_a_renovate_group_branch_from_a_single_dependency_one(string branch, string expected)
     {
-        var pr = TestPullRequests.Create(title: "chore(deps): update", authorLogin: "renovate", authorType: "Bot", headRefName: branch);
+        var pr = TestPullRequests.Create() with { Title = "chore(deps): update", Author = new("renovate", "Bot"), HeadRefName = branch };
 
         var result = _detector.Detect(pr, isRobot: true);
 
@@ -108,7 +109,7 @@ public sealed class DependencyNameDetectorTests
     [InlineData("dependabot/github_actions/.github/actions/setup/actions/checkout-5", "actions/checkout")]
     public void Detect_strips_the_manifest_directory_from_a_dependabot_branch(string branch, string expected)
     {
-        var pr = TestPullRequests.Create(title: "chore(deps): dependency update", authorLogin: "dependabot", authorType: "Bot", headRefName: branch);
+        var pr = TestPullRequests.Create() with { Title = "chore(deps): dependency update", Author = new("dependabot", "Bot"), HeadRefName = branch };
 
         var result = _detector.Detect(pr, isRobot: true);
 
@@ -122,7 +123,7 @@ public sealed class DependencyNameDetectorTests
     [InlineData("dependabot/npm_and_yarn/frontend/a-1.0.0", "Bump a, b and c in /frontend")]
     public void Detect_returns_multiple_dependencies_for_a_dependabot_multi_update(string branch, string title)
     {
-        var pr = TestPullRequests.Create(title: title, authorLogin: "dependabot", authorType: "Bot", headRefName: branch);
+        var pr = TestPullRequests.Create() with { Title = title, Author = new("dependabot", "Bot"), HeadRefName = branch };
 
         var result = _detector.Detect(pr, isRobot: true);
 
@@ -132,11 +133,12 @@ public sealed class DependencyNameDetectorTests
     [Fact]
     public void Detect_does_not_read_another_bots_bump_and_title_as_several_dependencies()
     {
-        var pr = TestPullRequests.Create(
-            title: "Bump version and changelog",
-            authorLogin: "release-bot",
-            authorType: "Bot",
-            headRefName: "release/1.2.0");
+        var pr = TestPullRequests.Create() with
+        {
+            Title = "Bump version and changelog",
+            Author = new("release-bot", "Bot"),
+            HeadRefName = "release/1.2.0",
+        };
 
         var result = _detector.Detect(pr, isRobot: true);
 
@@ -146,11 +148,12 @@ public sealed class DependencyNameDetectorTests
     [Fact]
     public void Detect_reads_renovate_dependency_from_branch()
     {
-        var pr = TestPullRequests.Create(
-            title: "chore(deps): update eslint-config-prettier to v10",
-            authorLogin: "renovate[bot]",
-            authorType: "Bot",
-            headRefName: "renovate/eslint-config-prettier-10.0.0");
+        var pr = TestPullRequests.Create() with
+        {
+            Title = "chore(deps): update eslint-config-prettier to v10",
+            Author = new("renovate[bot]", "Bot"),
+            HeadRefName = "renovate/eslint-config-prettier-10.0.0",
+        };
 
         var result = _detector.Detect(pr, isRobot: true);
 
@@ -161,11 +164,12 @@ public sealed class DependencyNameDetectorTests
     [Fact]
     public void Detect_returns_multiple_dependencies_for_lockfile_maintenance()
     {
-        var pr = TestPullRequests.Create(
-            title: "chore(deps): lock file maintenance",
-            authorLogin: "renovate[bot]",
-            authorType: "Bot",
-            headRefName: "renovate/lock-file-maintenance");
+        var pr = TestPullRequests.Create() with
+        {
+            Title = "chore(deps): lock file maintenance",
+            Author = new("renovate[bot]", "Bot"),
+            HeadRefName = "renovate/lock-file-maintenance",
+        };
 
         var result = _detector.Detect(pr, isRobot: true);
 
@@ -176,11 +180,12 @@ public sealed class DependencyNameDetectorTests
     [Fact]
     public void Detect_returns_none_for_human_pr()
     {
-        var pr = TestPullRequests.Create(
-            title: "Add feature",
-            authorLogin: "ivuorinen",
-            authorType: "User",
-            headRefName: "feature/example");
+        var pr = TestPullRequests.Create() with
+        {
+            Title = "Add feature",
+            Author = new("ivuorinen", "User"),
+            HeadRefName = "feature/example",
+        };
 
         var result = _detector.Detect(pr, isRobot: false);
 

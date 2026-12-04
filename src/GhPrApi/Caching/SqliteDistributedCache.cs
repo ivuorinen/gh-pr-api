@@ -45,15 +45,21 @@ public sealed class SqliteDistributedCache : IDistributedCache
     private readonly ILogger _logger;
     private long _lastCleanupTicks;
 
+    public SqliteDistributedCache(string databasePath, TimeProvider timeProvider)
+        : this(databasePath, timeProvider, NullLogger<SqliteDistributedCache>.Instance)
+    {
+    }
+
     public SqliteDistributedCache(
         string databasePath,
         TimeProvider timeProvider,
-        ILogger<SqliteDistributedCache>? logger = null)
+        ILogger<SqliteDistributedCache> logger)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(logger);
 
-        _logger = logger ?? (ILogger)NullLogger<SqliteDistributedCache>.Instance;
+        _logger = logger;
 
         _timeProvider = timeProvider;
         _connectionString = new SqliteConnectionStringBuilder
@@ -139,27 +145,29 @@ public sealed class SqliteDistributedCache : IDistributedCache
         // No sliding expiration, so there is nothing to extend.
     }
 
-    public Task<byte[]?> GetAsync(string key, CancellationToken token = default)
+    // The async members are explicit: HybridCache reaches them only through IDistributedCache,
+    // whose declarations carry the token's default, so these declare none of their own.
+    Task<byte[]?> IDistributedCache.GetAsync(string key, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         return Task.FromResult(Get(key));
     }
 
-    public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default)
+    Task IDistributedCache.SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         Set(key, value, options);
         return Task.CompletedTask;
     }
 
-    public Task RemoveAsync(string key, CancellationToken token = default)
+    Task IDistributedCache.RemoveAsync(string key, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         Remove(key);
         return Task.CompletedTask;
     }
 
-    public Task RefreshAsync(string key, CancellationToken token = default)
+    Task IDistributedCache.RefreshAsync(string key, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         return Task.CompletedTask;

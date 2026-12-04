@@ -416,7 +416,7 @@ public sealed class PullRequestReportServiceTests
         var gitHub = new FakeGitHubGraphQlClient
         {
             ListingFactory = (_, _) => Task.FromResult(new GitHubOpenPullRequestsResult(
-                [TestPullRequests.Create(number: 1, labels: ["dependencies"])], Truncated: false)),
+                [TestPullRequests.Create(number: 1) with { Labels = ["dependencies"] }], Truncated: false)),
         };
 
         try

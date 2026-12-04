@@ -34,8 +34,8 @@ public sealed class PullRequestReportBuilder
     public PullRequestReport Build(
         string owner,
         IReadOnlyList<GitHubPullRequest> pullRequests,
-        bool truncated = false,
-        IReadOnlyList<string>? unresolved = null)
+        bool truncated,
+        IReadOnlyList<string>? unresolved)
     {
         var degraded = unresolved is { Count: > 0 };
         var unresolvedIds = degraded ? unresolved : null;

@@ -51,19 +51,19 @@ public sealed class HtmlReportFormatterTests
         var builder = TestSupport.CreateBuilder(now);
         var pullRequests = new[]
         {
-            TestPullRequests.Create(
-                number: 1,
-                title: "Add feature",
-                createdAt: now.AddDays(-1),
-                authorLogin: "ivuorinen",
-                authorType: "User"),
-            TestPullRequests.Create(
-                number: 2,
-                title: "chore(deps): update eslint to v10",
-                createdAt: now.AddDays(-5),
-                authorLogin: "renovate[bot]",
-                authorType: "Bot",
-                headRefName: "renovate/eslint-10.0.0"),
+            TestPullRequests.Create(number: 1) with
+            {
+                Title = "Add feature",
+                CreatedAt = now.AddDays(-1),
+                Author = new("ivuorinen", "User"),
+            },
+            TestPullRequests.Create(number: 2) with
+            {
+                Title = "chore(deps): update eslint to v10",
+                CreatedAt = now.AddDays(-5),
+                Author = new("renovate[bot]", "Bot"),
+                HeadRefName = "renovate/eslint-10.0.0",
+            },
         };
         var report = builder.Build("ivuorinen", pullRequests);
         var formatter = new HtmlReportFormatter();
@@ -88,11 +88,12 @@ public sealed class HtmlReportFormatterTests
         // block are keyed to this exact order.
         var now = new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero);
         var builder = TestSupport.CreateBuilder(now);
-        var pullRequest = TestPullRequests.Create(
-            number: 1,
-            title: "Add feature",
-            createdAt: now.AddDays(-4),
-            authorLogin: "ivuorinen");
+        var pullRequest = TestPullRequests.Create(number: 1) with
+        {
+            Title = "Add feature",
+            CreatedAt = now.AddDays(-4),
+            Author = new("ivuorinen", "User"),
+        };
         var report = builder.Build("ivuorinen", [pullRequest]);
 
         var html = new HtmlReportFormatter().Format(report);
@@ -180,12 +181,12 @@ public sealed class HtmlReportFormatterTests
         // 2.1.1). The label separates the several identical-looking tables on one page.
         var now = new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero);
         var builder = TestSupport.CreateBuilder(now);
-        var pullRequest = TestPullRequests.Create(
-            number: 2,
-            createdAt: now.AddDays(-5),
-            authorLogin: "renovate[bot]",
-            authorType: "Bot",
-            headRefName: "renovate/eslint-10.0.0");
+        var pullRequest = TestPullRequests.Create(number: 2) with
+        {
+            CreatedAt = now.AddDays(-5),
+            Author = new("renovate[bot]", "Bot"),
+            HeadRefName = "renovate/eslint-10.0.0",
+        };
         var report = builder.Build("ivuorinen", [pullRequest]);
 
         var html = new HtmlReportFormatter().Format(report);
@@ -229,12 +230,12 @@ public sealed class HtmlReportFormatterTests
         // a fork PR can put markup characters into a group label. The label reaches an attribute
         // value, which nothing covered before.
         var now = new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero);
-        var pullRequest = TestPullRequests.Create(
-            number: 1,
-            createdAt: now,
-            authorLogin: "dependabot[bot]",
-            authorType: "Bot",
-            headRefName: "dependabot/npm_and_yarn/\"><script>");
+        var pullRequest = TestPullRequests.Create(number: 1) with
+        {
+            CreatedAt = now,
+            Author = new("dependabot[bot]", "Bot"),
+            HeadRefName = "dependabot/npm_and_yarn/\"><script>",
+        };
         var report = TestSupport.CreateBuilder(now).Build("ivuorinen", [pullRequest]);
 
         var html = new HtmlReportFormatter().Format(report);
@@ -258,10 +259,12 @@ public sealed class HtmlReportFormatterTests
     {
         var now = new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero);
         var builder = TestSupport.CreateBuilder(now);
-        var pullRequest = TestPullRequests.Create(
-            title: "<script>alert(1)</script>",
-            createdAt: now,
-            authorLogin: "attacker\"<img src=x>");
+        var pullRequest = TestPullRequests.Create() with
+        {
+            Title = "<script>alert(1)</script>",
+            CreatedAt = now,
+            Author = new("attacker\"<img src=x>", "User"),
+        };
         var report = builder.Build("ivuorinen", [pullRequest]);
         var formatter = new HtmlReportFormatter();
 

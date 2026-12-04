@@ -15,7 +15,7 @@ public sealed class RobotDetectorTests
     [InlineData("github-actions", "User")]
     public void IsRobot_detects_automation(string login, string typeName)
     {
-        var pr = TestPullRequests.Create(authorLogin: login, authorType: typeName);
+        var pr = TestPullRequests.Create() with { Author = new(login, typeName) };
 
         Assert.True(_detector.IsRobot(pr));
     }
@@ -23,7 +23,7 @@ public sealed class RobotDetectorTests
     [Fact]
     public void IsRobot_returns_false_for_user()
     {
-        var pr = TestPullRequests.Create(authorLogin: "ivuorinen", authorType: "User");
+        var pr = TestPullRequests.Create() with { Author = new("ivuorinen", "User") };
 
         Assert.False(_detector.IsRobot(pr));
     }

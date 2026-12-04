@@ -1,3 +1,5 @@
+using GhPrApi.GitHub;
+using GhPrApi.Models;
 using GhPrApi.Services;
 using Microsoft.Extensions.Options;
 
@@ -48,4 +50,11 @@ internal static class TestSupport
         new DependencyNameDetector(),
         new SecurityDetector(),
         new FixedTimeProvider(now));
+
+    /// <summary>A complete, untruncated report: the case most tests build.</summary>
+    public static PullRequestReport Build(
+        this PullRequestReportBuilder builder,
+        string owner,
+        IReadOnlyList<GitHubPullRequest> pullRequests) =>
+        builder.Build(owner, pullRequests, truncated: false, unresolved: null);
 }
