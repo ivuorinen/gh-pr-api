@@ -164,7 +164,11 @@ public sealed class PullRequestReportService
         CancellationToken cancellationToken)
     {
         var pendingTtl = TimeSpan.FromSeconds(_options.CurrentValue.StatusCacheTtlSeconds);
-        var key = $"status:v1:{pullRequest.RepositoryNameWithOwner}#{pullRequest.Number}@{pullRequest.HeadRefOid}";
+
+        // v2 since ChecksTruncated joined the cached details. A v1 entry read back has it false,
+        // so a green first page cached for six hours would keep reading passing past the
+        // truncation rule; a new key makes the durable tier miss them once instead.
+        var key = $"status:v2:{pullRequest.RepositoryNameWithOwner}#{pullRequest.Number}@{pullRequest.HeadRefOid}";
 
         // A read first: L1, then L2, which refills L1 for at most the pending TTL. It never runs
         // a fetch (DisableUnderlyingData), caches nothing on a miss and returns null. Refresh

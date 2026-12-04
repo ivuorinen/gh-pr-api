@@ -253,7 +253,7 @@ public sealed class PullRequestReportServiceTests
         await service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
 
         var expirations = recorder!.SetCalls
-            .Where(static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal))
+            .Where(static call => call.Key.StartsWith("status:v2:", StringComparison.Ordinal))
             .ToDictionary(
                 static call => int.Parse(call.Key.Split(['#', '@'])[1], CultureInfo.InvariantCulture),
                 static call => call.Options?.Expiration);
@@ -265,7 +265,7 @@ public sealed class PullRequestReportServiceTests
         // Every status call is either the read, which runs no fetch, or the fetch, whose result
         // HybridCache writes to neither tier.
         Assert.All(
-            recorder.GetOrCreateCalls.Where(static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal)),
+            recorder.GetOrCreateCalls.Where(static call => call.Key.StartsWith("status:v2:", StringComparison.Ordinal)),
             static call => Assert.True(
                 call.Options!.Flags!.Value.HasFlag(HybridCacheEntryFlags.DisableUnderlyingData)
                 || call.Options.Flags.Value.HasFlag(
@@ -275,7 +275,7 @@ public sealed class PullRequestReportServiceTests
         await service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
 
         Assert.Equal(4, gitHub.StatusCallCount);
-        Assert.Equal(4, recorder.SetCalls.Count(static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal)));
+        Assert.Equal(4, recorder.SetCalls.Count(static call => call.Key.StartsWith("status:v2:", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -309,7 +309,7 @@ public sealed class PullRequestReportServiceTests
         Assert.True(
             SpinWait.SpinUntil(
                 () => recorder!.GetOrCreateCalls.Count(static call =>
-                    call.Key.StartsWith("status:v1:", StringComparison.Ordinal)
+                    call.Key.StartsWith("status:v2:", StringComparison.Ordinal)
                     && !call.Options!.Flags!.Value.HasFlag(HybridCacheEntryFlags.DisableUnderlyingData)) == 2,
                 TimeSpan.FromSeconds(10)),
             "The second caller never joined the status fetch in flight.");
@@ -329,7 +329,7 @@ public sealed class PullRequestReportServiceTests
         }
 
         Assert.Equal(1, gitHub.StatusCallCount);
-        var write = Assert.Single(recorder!.SetCalls, static call => call.Key.StartsWith("status:v1:", StringComparison.Ordinal));
+        var write = Assert.Single(recorder!.SetCalls, static call => call.Key.StartsWith("status:v2:", StringComparison.Ordinal));
         Assert.Equal(StatusCacheTtl.Settled, write.Options?.Expiration);
     }
 
