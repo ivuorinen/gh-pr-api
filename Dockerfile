@@ -34,6 +34,9 @@ RUN apt-get update \
 # back to the in-memory tier only. 1654 is the aspnet image's APP_UID, written as a literal:
 # hadolint (DL3066) cannot resolve a variable to a numeric id, and the host cannot resolve a name.
 RUN mkdir -p /data && chown 1654:1654 /data
+# Nothing below runs a command at build time, and COPY's ownership does not follow USER, so the
+# rest of the stage is unaffected; the HEALTHCHECK command is then declared as this user too.
+USER 1654
 VOLUME ["/data"]
 
 # Point the cache at the volume by default. The code default is a relative "cache.db", which
@@ -56,5 +59,4 @@ COPY --from=build /app/publish .
 # Microsoft.* packages the app brings itself); their licenses require these notices to travel
 # with them.
 COPY LICENSE THIRD-PARTY-NOTICES.txt ./
-USER 1654
 ENTRYPOINT ["dotnet", "GhPrApi.dll"]
