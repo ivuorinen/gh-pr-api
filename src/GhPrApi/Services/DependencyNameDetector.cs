@@ -22,10 +22,13 @@ public sealed partial class DependencyNameDetector
         // branch puts the manifest directory in front of the name, which only the fallback below
         // has to strip, and cannot always strip correctly. Its several-dependency PRs are told
         // apart by their branch or title here, where no other bot's "Bump ... and ..." can match.
+        // The titles go first: a single dependency's "from X to Y" is exact, while the multi-<digest>
+        // branch also matches a dependency named multi at a version of ten hex digits. The branch
+        // still catches a several-dependency PR whose title was edited.
         var headRefName = pullRequest.HeadRefName.Trim();
         if (DependabotBranchRegex().IsMatch(headRefName))
         {
-            if (DependabotMultiBranchRegex().IsMatch(headRefName) || GroupedBumpTitleRegex().IsMatch(pullRequest.Title))
+            if (GroupedBumpTitleRegex().IsMatch(pullRequest.Title))
             {
                 return new DependencyDetection(NormalizedValues.Dependency.MultipleDependencies, "high");
             }
@@ -34,6 +37,11 @@ public sealed partial class DependencyNameDetector
             if (titled is not null)
             {
                 return new DependencyDetection(titled, "high");
+            }
+
+            if (DependabotMultiBranchRegex().IsMatch(headRefName))
+            {
+                return new DependencyDetection(NormalizedValues.Dependency.MultipleDependencies, "high");
             }
         }
 
@@ -177,8 +185,9 @@ public sealed partial class DependencyNameDetector
 
     // Dependabot's branch for a PR that updates several dependencies ends in multi-<digest>, the
     // first 10 hex digits of an MD5 over the dependencies. Exactly 10, so a single dependency
-    // named multi at a short version ("acme/multi-5") is not read as several; only one whose
-    // version is itself 10 hex digits still is.
+    // named multi at a short version ("acme/multi-5") is not read as several. One whose version
+    // is itself 10 hex digits still is, once its title no longer names it: Detect reads the
+    // title first.
     [GeneratedRegex("^dependabot/.+/multi-[0-9a-f]{10}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DependabotMultiBranchRegex();
 

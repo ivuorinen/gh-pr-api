@@ -31,6 +31,7 @@ public sealed class DependencyNameDetectorTests
     [InlineData("dependabot/nuget/src/GhPrApi/Microsoft.Data.Sqlite-11.0.0", "chore: Bump Microsoft.Data.Sqlite from 10.0.10 to 11.0.0", "Microsoft.Data.Sqlite")]
     [InlineData("dependabot/nuget/src/GhPrApi/Microsoft.Extensions.Caching.Hybrid-11.0.1", "chore: Bump Microsoft.Extensions.Caching.Hybrid from 10.8.0 to 11.0.1", "Microsoft.Extensions.Caching.Hybrid")]
     [InlineData("dependabot/github_actions/acme/multi-5", "Bump acme/multi from 4 to 5", "acme/multi")]
+    [InlineData("dependabot/github_actions/acme/multi-2345678901", "Bump acme/multi from 1234567890 to 2345678901", "acme/multi")]
     public void Detect_reads_dependabot_dependency_from_title_not_manifest_directory(string branch, string title, string expected)
     {
         var pr = TestPullRequests.Create() with { Title = title, Author = new("dependabot", "Bot"), HeadRefName = branch };
