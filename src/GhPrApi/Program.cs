@@ -218,11 +218,7 @@ static async Task<IResult> GetOpenPullRequestsAsync(
     string? owner,
     bool? refresh,
     string? format,
-    PullRequestReportService reports,
-    MarkdownReportFormatter markdown,
-    HtmlReportFormatter html,
-    IOptionsMonitor<GitHubOptions> gitHubOptions,
-    ILogger<Program> logger,
+    [AsParameters] ReportServices services,
     CancellationToken cancellationToken)
 {
     var responseFormat = ParseFormat(format);
@@ -234,30 +230,22 @@ static async Task<IResult> GetOpenPullRequestsAsync(
             statusCode: StatusCodes.Status400BadRequest);
     }
 
-    return await RenderReportAsync(responseFormat.Value, owner, refresh == true, reports, markdown, html, gitHubOptions, logger, cancellationToken).ConfigureAwait(false);
+    return await RenderReportAsync(responseFormat.Value, owner, refresh == true, services, cancellationToken).ConfigureAwait(false);
 }
 
 static Task<IResult> GetOpenPullRequestsJsonAsync(
     string? owner,
     bool? refresh,
-    PullRequestReportService reports,
-    MarkdownReportFormatter markdown,
-    HtmlReportFormatter html,
-    IOptionsMonitor<GitHubOptions> gitHubOptions,
-    ILogger<Program> logger,
+    [AsParameters] ReportServices services,
     CancellationToken cancellationToken) =>
-    RenderReportAsync(ResponseFormat.Json, owner, refresh == true, reports, markdown, html, gitHubOptions, logger, cancellationToken);
+    RenderReportAsync(ResponseFormat.Json, owner, refresh == true, services, cancellationToken);
 
 static Task<IResult> GetOpenPullRequestsHtmlAsync(
     string? owner,
     bool? refresh,
-    PullRequestReportService reports,
-    MarkdownReportFormatter markdown,
-    HtmlReportFormatter html,
-    IOptionsMonitor<GitHubOptions> gitHubOptions,
-    ILogger<Program> logger,
+    [AsParameters] ReportServices services,
     CancellationToken cancellationToken) =>
-    RenderReportAsync(ResponseFormat.Html, owner, refresh == true, reports, markdown, html, gitHubOptions, logger, cancellationToken);
+    RenderReportAsync(ResponseFormat.Html, owner, refresh == true, services, cancellationToken);
 
 static ResponseFormat? ParseFormat(string? format)
 {
@@ -279,13 +267,11 @@ static async Task<IResult> RenderReportAsync(
     ResponseFormat format,
     string? owner,
     bool refresh,
-    PullRequestReportService reports,
-    MarkdownReportFormatter markdown,
-    HtmlReportFormatter html,
-    IOptionsMonitor<GitHubOptions> gitHubOptions,
-    ILogger<Program> logger,
+    ReportServices services,
     CancellationToken cancellationToken)
 {
+    var (reports, markdown, html, gitHubOptions, logger) = services;
+
     // The upstream token belongs to the operator, and this endpoint is unauthenticated.
     // An unconstrained ?owner= let any caller point that token at an arbitrary account and,
     // with ?refresh=true, force a full uncached scan of it -- draining the token's quota.
@@ -335,6 +321,17 @@ internal enum ResponseFormat
     Markdown,
     Html,
 }
+
+/// <summary>
+/// The services every report endpoint resolves from DI, bound as one handler parameter with
+/// <see cref="AsParametersAttribute"/>.
+/// </summary>
+internal sealed record ReportServices(
+    PullRequestReportService Reports,
+    MarkdownReportFormatter Markdown,
+    HtmlReportFormatter Html,
+    IOptionsMonitor<GitHubOptions> GitHubOptions,
+    ILogger<Program> Logger);
 
 internal static class RateLimiterPolicies
 {
