@@ -18,7 +18,6 @@ public sealed class HtmlReportFormatterTests
             TotalCount: 0,
             Groups: [],
             Message: "No open PRs.",
-            Truncated: false,
             Degraded: true,
             Unresolved: ["ivuorinen/example#1"]);
 
@@ -220,7 +219,7 @@ public sealed class HtmlReportFormatterTests
         // One labelled region per rendered table, so a table can never slip out unlabelled.
         Assert.Equal(
             expectedLabels.Length,
-            html.Split("<div class=\"table-wrap\"", StringSplitOptions.None).Length - 1);
+            html.Split("<div class=\"table-wrap\"").Length - 1);
     }
 
     [Fact]

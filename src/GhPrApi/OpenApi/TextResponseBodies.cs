@@ -48,7 +48,7 @@ internal static class TextResponseBodies
                     response.Content[contentType] = new OpenApiMediaType
                     {
                         Schema = await context
-                            .GetOrCreateSchemaAsync(typeof(string), null, cancellationToken)
+                            .GetOrCreateSchemaAsync(typeof(string), cancellationToken: cancellationToken)
                             .ConfigureAwait(false),
                     };
                 }

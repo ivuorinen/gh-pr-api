@@ -62,7 +62,7 @@ public sealed class CiNormalizerTests
         var details = new GitHubPullRequestStatusDetails(
             [
                 CheckRun("optional", status: "COMPLETED", conclusion: "FAILURE", isRequired: false),
-                CheckRun("build", status: "COMPLETED", conclusion: "SUCCESS", isRequired: true),
+                CheckRun("build", status: "COMPLETED", conclusion: "SUCCESS"),
             ],
             [],
             RequiresStatusChecks: false);
