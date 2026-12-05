@@ -12,7 +12,12 @@ RUN dotnet restore src/GhPrApi/GhPrApi.csproj --locked-mode
 COPY src/GhPrApi src/GhPrApi
 RUN dotnet publish src/GhPrApi/GhPrApi.csproj -c Release -o /app/publish /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:ca396ece3f2a2e62c7a03f1d7d710b8bc7e8c9dea5597d091178d9f5bfca13f0 AS runtime
+# The runtime image may run a newer major than the app's TargetFramework (net10.0): the app
+# sets RollForward to LatestMajor (Directory.Build.props), so it starts on whatever runtime the
+# image carries. The build stage must carry the SDK global.json names, because global.json is
+# copied into it. Renovate updates both images, global.json and CI's dotnet-version in one
+# group (renovate.json).
+FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:8f53668f73aeeaa7a97b2306c11c982889bbb9e2f30f2054e791ebc42658aa1c AS runtime
 WORKDIR /app
 
 # The aspnet runtime image ships no HTTP client (no curl/wget/nc), so HEALTHCHECK needs one.
@@ -26,8 +31,12 @@ RUN apt-get update \
 
 # The image runs as uid 1654 (app) and a freshly mounted volume is root-owned, so create and
 # chown the cache mount point before dropping privileges. Miss this and the app silently falls
-# back to the in-memory tier only.
-RUN mkdir -p /data && chown app:app /data
+# back to the in-memory tier only. 1654 is the aspnet image's APP_UID, written as a literal:
+# hadolint (DL3066) cannot resolve a variable to a numeric id, and the host cannot resolve a name.
+RUN mkdir -p /data && chown 1654:1654 /data
+# Nothing below runs a command at build time, and COPY's ownership does not follow USER, so the
+# rest of the stage is unaffected; the HEALTHCHECK command is then declared as this user too.
+USER 1654
 VOLUME ["/data"]
 
 # Point the cache at the volume by default. The code default is a relative "cache.db", which
@@ -40,9 +49,14 @@ EXPOSE 8080
 
 # /health/live, not /health/ready: readiness reports GitHub reachability, and a container
 # health check must not restart a working process because an upstream is down.
+# Exec form: Docker treats any non-zero exit as a failed probe, so curl's own exit code is
+# enough and no shell is needed to normalise it.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD curl -fsS http://localhost:8080/health/live || exit 1
+  CMD ["curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/health/live"]
 
 COPY --from=build /app/publish .
-USER app
+# The published image redistributes third-party package binaries (Polly, SQLitePCLRaw, the
+# Microsoft.* packages the app brings itself); their licenses require these notices to travel
+# with them.
+COPY LICENSE THIRD-PARTY-NOTICES.txt ./
 ENTRYPOINT ["dotnet", "GhPrApi.dll"]

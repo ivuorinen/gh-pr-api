@@ -14,7 +14,7 @@ public sealed class SecurityDetectorTests
     [InlineData("Renovate vulnerability alert")]
     public void IsSecurity_detects_security_indicators_from_title(string title)
     {
-        var pr = TestPullRequests.Create(title: title);
+        var pr = TestPullRequests.Create() with { Title = title };
 
         Assert.True(_detector.IsSecurity(pr, dependencyName: null));
     }
@@ -22,7 +22,7 @@ public sealed class SecurityDetectorTests
     [Fact]
     public void IsSecurity_detects_security_label()
     {
-        var pr = TestPullRequests.Create(labels: ["dependencies", "security"]);
+        var pr = TestPullRequests.Create() with { Labels = ["dependencies", "security"] };
 
         Assert.True(_detector.IsSecurity(pr, dependencyName: null));
     }
@@ -30,9 +30,11 @@ public sealed class SecurityDetectorTests
     [Fact]
     public void IsSecurity_returns_false_for_normal_dependency_update()
     {
-        var pr = TestPullRequests.Create(
-            title: "chore(deps): update eslint to v10",
-            labels: ["dependencies"]);
+        var pr = TestPullRequests.Create() with
+        {
+            Title = "chore(deps): update eslint to v10",
+            Labels = ["dependencies"],
+        };
 
         Assert.False(_detector.IsSecurity(pr, dependencyName: "eslint"));
     }

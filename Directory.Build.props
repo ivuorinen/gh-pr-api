@@ -6,6 +6,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AnalysisLevel>latest</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- Run on the newest installed runtime, across major versions too, for the app and the
+         tests alike. The runtime image can then move ahead of the TargetFramework, and the tests
+         run on the SDK's runtime, which Renovate updates together with the image (renovate.json),
+         rather than on an older runtime that happens to be installed. -->
+    <RollForward>LatestMajor</RollForward>
     <!-- RestorePackagesWithLockFile is set per-project in src/GhPrApi, NOT here. Setting it
          solution-wide also locks the test project, whose lockfile records GhPrApi's transitive
          graph; Dependabot regenerates lockfiles only in the directory of the manifest it

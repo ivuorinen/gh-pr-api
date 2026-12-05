@@ -34,8 +34,8 @@ public sealed class PullRequestReportBuilder
     public PullRequestReport Build(
         string owner,
         IReadOnlyList<GitHubPullRequest> pullRequests,
-        bool truncated = false,
-        IReadOnlyList<string>? unresolved = null)
+        bool truncated,
+        IReadOnlyList<string>? unresolved)
     {
         var degraded = unresolved is { Count: > 0 };
         var unresolvedIds = degraded ? unresolved : null;
@@ -58,6 +58,18 @@ public sealed class PullRequestReportBuilder
                 Unresolved: unresolvedIds);
         }
 
+        return new PullRequestReport(
+            owner,
+            now,
+            items.Length,
+            BuildGroups(items),
+            Truncated: truncated,
+            Degraded: degraded,
+            Unresolved: unresolvedIds);
+    }
+
+    private static List<PullRequestGroup> BuildGroups(PullRequestItem[] items)
+    {
         var groups = new List<PullRequestGroup>();
 
         // An overlay, not a partition: these pull requests are listed again in their normal
@@ -69,42 +81,19 @@ public sealed class PullRequestReportBuilder
             .OrderBy(static item => item.CreatedAt)
             .ThenBy(static item => item.Id, StringComparer.Ordinal)
             .ToArray();
+        AddIfAny(groups, NormalizedValues.Group.EasyWinsKey, NormalizedValues.Group.EasyWinsTitle, easyWins);
 
-        if (easyWins.Length > 0)
-        {
-            groups.Add(new PullRequestGroup(
-                NormalizedValues.Group.EasyWinsKey,
-                NormalizedValues.Group.EasyWinsTitle,
-                PullRequests: easyWins));
-        }
+        AddIfAny(
+            groups,
+            NormalizedValues.Group.SecurityUpdatesKey,
+            NormalizedValues.Group.SecurityUpdatesTitle,
+            Ranked(items.Where(static item => item.IsSecurity)));
 
-        var securityPullRequests = items
-            .Where(static item => item.IsSecurity)
-            .OrderBy(GetSortRank)
-            .ThenBy(static item => item.CreatedAt)
-            .ToArray();
-
-        if (securityPullRequests.Length > 0)
-        {
-            groups.Add(new PullRequestGroup(
-                NormalizedValues.Group.SecurityUpdatesKey,
-                NormalizedValues.Group.SecurityUpdatesTitle,
-                PullRequests: securityPullRequests));
-        }
-
-        var humanPullRequests = items
-            .Where(static item => !item.IsSecurity && !item.IsRobot)
-            .OrderBy(GetSortRank)
-            .ThenBy(static item => item.CreatedAt)
-            .ToArray();
-
-        if (humanPullRequests.Length > 0)
-        {
-            groups.Add(new PullRequestGroup(
-                NormalizedValues.Group.HumanPullRequestsKey,
-                NormalizedValues.Group.HumanPullRequestsTitle,
-                PullRequests: humanPullRequests));
-        }
+        AddIfAny(
+            groups,
+            NormalizedValues.Group.HumanPullRequestsKey,
+            NormalizedValues.Group.HumanPullRequestsTitle,
+            Ranked(items.Where(static item => !item.IsSecurity && !item.IsRobot)));
 
         var robotDependencyGroups = items
             .Where(static item => !item.IsSecurity && item.IsRobot)
@@ -124,14 +113,20 @@ public sealed class PullRequestReportBuilder
                 DependencyGroups: robotDependencyGroups));
         }
 
-        return new PullRequestReport(
-            owner,
-            now,
-            items.Length,
-            groups,
-            Truncated: truncated,
-            Degraded: degraded,
-            Unresolved: unresolvedIds);
+        return groups;
+    }
+
+    private static PullRequestItem[] Ranked(IEnumerable<PullRequestItem> items) => items
+        .OrderBy(GetSortRank)
+        .ThenBy(static item => item.CreatedAt)
+        .ToArray();
+
+    private static void AddIfAny(List<PullRequestGroup> groups, string key, string title, PullRequestItem[] pullRequests)
+    {
+        if (pullRequests.Length > 0)
+        {
+            groups.Add(new PullRequestGroup(key, title, PullRequests: pullRequests));
+        }
     }
 
     private PullRequestItem BuildItem(GitHubPullRequest pullRequest, DateTimeOffset now)

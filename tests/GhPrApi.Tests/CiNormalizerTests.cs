@@ -62,7 +62,7 @@ public sealed class CiNormalizerTests
         var details = new GitHubPullRequestStatusDetails(
             [
                 CheckRun("optional", status: "COMPLETED", conclusion: "FAILURE", isRequired: false),
-                CheckRun("build", status: "COMPLETED", conclusion: "SUCCESS", isRequired: true),
+                CheckRun("build", status: "COMPLETED", conclusion: "SUCCESS"),
             ],
             [],
             RequiresStatusChecks: false);
@@ -99,6 +99,49 @@ public sealed class CiNormalizerTests
             [CheckRun("build", status: "IN_PROGRESS", conclusion: null, isRequired: false)],
             [],
             RequiresStatusChecks: false);
+
+        Assert.Equal(NormalizedValues.Ci.Pending, _normalizer.Normalize(details));
+    }
+
+    // TheoryData, not InlineData: the expected values are properties, not compile-time constants.
+    public static TheoryData<bool, string, string> TruncatedFirstPages { get; } = new()
+    {
+        { false, "SUCCESS", NormalizedValues.Ci.Pending },
+        { true, "SUCCESS", NormalizedValues.Ci.Pending },
+        { false, "FAILURE", NormalizedValues.Ci.Failing },
+    };
+
+    [Theory]
+    [MemberData(nameof(TruncatedFirstPages))]
+    public void Normalize_never_passes_a_green_first_page_when_more_checks_exist(
+        bool isRequired,
+        string conclusion,
+        string expected)
+    {
+        // A matrix of 120 runs with run 115 red: GitHub returns the first 100, all green. With no
+        // required names known, a check past the page can fail (no protection) or be required
+        // (isRequired path), so green there is only "not failing yet". A visible failure still
+        // decides.
+        var details = new GitHubPullRequestStatusDetails(
+            [CheckRun("build", status: "COMPLETED", conclusion: conclusion, isRequired: isRequired)],
+            [],
+            RequiresStatusChecks: false,
+            ChecksTruncated: true);
+
+        Assert.Equal(expected, _normalizer.Normalize(details));
+    }
+
+    [Fact]
+    public void Normalize_holds_a_truncated_set_pending_even_when_every_named_required_check_is_green()
+    {
+        // Known required names do not make a green first page a pass. A failing commit status
+        // named "build" past the page shares its name with the green check run on it, and GitHub
+        // requires both to pass.
+        var details = new GitHubPullRequestStatusDetails(
+            [CheckRun("build", status: "COMPLETED", conclusion: "SUCCESS")],
+            Required("build"),
+            RequiresStatusChecks: true,
+            ChecksTruncated: true);
 
         Assert.Equal(NormalizedValues.Ci.Pending, _normalizer.Normalize(details));
     }

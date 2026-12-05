@@ -73,16 +73,38 @@ public sealed class PullRequestReportService
                 },
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        var enriched = new GitHubPullRequest[listing.PullRequests.Count];
+        var (enriched, unresolvedIds) = await AddStatusDetailsAsync(listing.PullRequests, flags, cancellationToken)
+            .ConfigureAwait(false);
+
+        // The assembled report is deliberately not cached: it is derived from the parts above,
+        // and caching it would restore the all-or-nothing unit this split exists to remove.
+        // Past MaxStatusRequestsPerReport, statuses were not fetched at all.
+        var truncated = listing.Truncated
+            || listing.PullRequests.Count > MaxStatusRequestsPerReport
+            || enriched.Any(static pullRequest => pullRequest.StatusDetails?.ChecksTruncated == true);
+
+        return _builder.Build(owner, enriched, truncated, unresolvedIds);
+    }
+
+    /// <summary>
+    /// Each pull request with its status details, in listing order, and the sorted ids of the
+    /// ones whose status could not be fetched (null when there are none).
+    /// </summary>
+    private async Task<(GitHubPullRequest[] Enriched, string[]? UnresolvedIds)> AddStatusDetailsAsync(
+        IReadOnlyList<GitHubPullRequest> pullRequests,
+        HybridCacheEntryFlags flags,
+        CancellationToken cancellationToken)
+    {
+        var enriched = new GitHubPullRequest[pullRequests.Count];
         var unresolved = new ConcurrentBag<string>();
-        var statusBudget = Math.Min(listing.PullRequests.Count, MaxStatusRequestsPerReport);
+        var statusBudget = Math.Min(pullRequests.Count, MaxStatusRequestsPerReport);
 
         // Past the budget the pull request keeps its listing data and reports ci: unknown. That
         // is `truncated`, not `degraded`: nothing failed, the work was simply not attempted, and
         // the two flags mean different things to a caller.
-        for (var index = statusBudget; index < listing.PullRequests.Count; index++)
+        for (var index = statusBudget; index < pullRequests.Count; index++)
         {
-            enriched[index] = listing.PullRequests[index] with { StatusUnresolved = true };
+            enriched[index] = pullRequests[index] with { StatusUnresolved = true };
         }
 
         await Parallel.ForEachAsync(
@@ -94,7 +116,7 @@ public sealed class PullRequestReportService
             },
             async (index, token) =>
             {
-                var pullRequest = listing.PullRequests[index];
+                var pullRequest = pullRequests[index];
                 try
                 {
                     var details = await GetStatusDetailsAsync(pullRequest, flags, token).ConfigureAwait(false);
@@ -115,11 +137,7 @@ public sealed class PullRequestReportService
             ? null
             : unresolved.Order(StringComparer.Ordinal).ToArray();
 
-        // The assembled report is deliberately not cached: it is derived from the parts above,
-        // and caching it would restore the all-or-nothing unit this split exists to remove.
-        var truncated = listing.Truncated || statusBudget < listing.PullRequests.Count;
-
-        return _builder.Build(owner, enriched, truncated, unresolvedIds);
+        return (enriched, unresolvedIds);
     }
 
     private static string ResolveOwner(string? ownerOverride, string configuredOwner)
@@ -146,38 +164,81 @@ public sealed class PullRequestReportService
         CancellationToken cancellationToken)
     {
         var pendingTtl = TimeSpan.FromSeconds(_options.CurrentValue.StatusCacheTtlSeconds);
-        var key = $"status:v1:{pullRequest.RepositoryNameWithOwner}#{pullRequest.Number}@{pullRequest.HeadRefOid}";
-        var fetched = false;
 
-        var details = await _cache.GetOrCreateAsync(
+        // v2 since ChecksTruncated joined the cached details. A v1 entry read back has it false,
+        // so a green first page cached for six hours would keep reading passing past the
+        // truncation rule; a new key makes the durable tier miss them once instead.
+        var key = $"status:v2:{pullRequest.RepositoryNameWithOwner}#{pullRequest.Number}@{pullRequest.HeadRefOid}";
+
+        // A read first: L1, then L2, which refills L1 for at most the pending TTL. It never runs
+        // a fetch (DisableUnderlyingData), caches nothing on a miss and returns null. Refresh
+        // flags skip both reads, so ?refresh=true always misses here.
+        var cached = await _cache.GetOrCreateAsync<GitHubPullRequestStatusDetails?>(
             key,
-            (Client: _gitHub, PullRequest: pullRequest),
-            async (state, token) =>
+            static _ => ValueTask.FromResult<GitHubPullRequestStatusDetails?>(null),
+            new HybridCacheEntryOptions
             {
-                fetched = true;
-                return await state.Client
-                    .GetPullRequestStatusDetailsAsync(state.PullRequest, token)
-                    .ConfigureAwait(false);
+                Expiration = pendingTtl,
+                Flags = flags | HybridCacheEntryFlags.DisableUnderlyingData,
             },
-            new HybridCacheEntryOptions { Expiration = pendingTtl, Flags = flags },
             cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        // HybridCache fixes entry options before the factory runs, so the TTL cannot depend on
-        // what was fetched. Write with the short TTL, then extend once if the checks turned out
-        // to be settled: two writes on a miss, none on a hit.
-        if (fetched)
+        if (cached is not null)
         {
-            var ttl = StatusCacheTtl.For(_ciNormalizer.Normalize(details), pendingTtl);
-            if (ttl != pendingTtl)
-            {
-                await _cache.SetAsync(
-                    key,
-                    details,
-                    new HybridCacheEntryOptions { Expiration = ttl },
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
+            return cached;
         }
 
-        return details;
+        // On a miss, one fetch shared by every caller of the key. HybridCache fixes entry options
+        // before the factory runs, so the TTL cannot depend on what was fetched: GetOrCreateAsync
+        // writes neither tier, and the factory writes both once the verdict is known, with the
+        // TTL it earns. Each tier HybridCache wrote itself went wrong: its L1 write replaced the
+        // settled entry with the pending TTL, which left L1 alone holding it for that long when
+        // the durable tier is the MemoryDistributedCache fallback HybridCache ignores, and its L2
+        // write ran in the background after releasing the callers, racing this one. The write sits
+        // inside the factory because the fetch outlives the caller that started it: written after
+        // GetOrCreateAsync, it was lost whenever that caller cancelled.
+        return await _cache.GetOrCreateAsync(
+            key,
+            (Service: this, PullRequest: pullRequest, Key: key, PendingTtl: pendingTtl),
+            static async (state, token) =>
+            {
+                var details = await state.Service._gitHub
+                    .GetPullRequestStatusDetailsAsync(state.PullRequest, token)
+                    .ConfigureAwait(false);
+
+                await state.Service._cache.SetAsync(
+                    state.Key,
+                    details,
+                    new HybridCacheEntryOptions { Expiration = state.Service.TtlFor(details, state.PendingTtl) },
+                    cancellationToken: token).ConfigureAwait(false);
+
+                return details;
+            },
+            new HybridCacheEntryOptions
+            {
+                Expiration = pendingTtl,
+                Flags = flags
+                    | HybridCacheEntryFlags.DisableLocalCacheWrite
+                    | HybridCacheEntryFlags.DisableDistributedCacheWrite,
+            },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The cache lifetime a status result earns, from the CI verdict it produces.
+    /// </summary>
+    /// <remarks>
+    /// Zero checks is never settled. CI normalizes it to passing when nothing is required, and a
+    /// PR polled in the seconds between opening and its first check registering would then be held
+    /// as passing -- and shown as an Easy win -- for six hours while its CI ran. It keeps the
+    /// pending TTL, so the next fetch sees the checks once they exist.
+    /// </remarks>
+    private TimeSpan TtlFor(GitHubPullRequestStatusDetails details, TimeSpan pendingTtl)
+    {
+        if (details.StatusChecks.Count == 0)
+        {
+            return pendingTtl;
+        }
+
+        return StatusCacheTtl.For(_ciNormalizer.Normalize(details), pendingTtl);
     }
 }

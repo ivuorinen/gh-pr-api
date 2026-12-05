@@ -1,3 +1,5 @@
+using GhPrApi.GitHub;
+using GhPrApi.Models;
 using GhPrApi.Services;
 using Microsoft.Extensions.Options;
 
@@ -27,14 +29,16 @@ internal sealed class FakeOptionsMonitor<T> : IOptionsMonitor<T>
     public T Get(string? name) => CurrentValue;
 
     public IDisposable OnChange(Action<T, string?> listener) => NullDisposable.Instance;
+}
 
-    private sealed class NullDisposable : IDisposable
+// Outside FakeOptionsMonitor<T>, so every closed generic type shares the one instance.
+internal sealed class NullDisposable : IDisposable
+{
+    public static NullDisposable Instance { get; } = new();
+
+    public void Dispose()
     {
-        public static readonly NullDisposable Instance = new();
-
-        public void Dispose()
-        {
-        }
+        // FakeOptionsMonitor never calls a change listener, so there is no registration to undo.
     }
 }
 
@@ -48,4 +52,11 @@ internal static class TestSupport
         new DependencyNameDetector(),
         new SecurityDetector(),
         new FixedTimeProvider(now));
+
+    /// <summary>A complete, untruncated report: the case most tests build.</summary>
+    public static PullRequestReport Build(
+        this PullRequestReportBuilder builder,
+        string owner,
+        IReadOnlyList<GitHubPullRequest> pullRequests) =>
+        builder.Build(owner, pullRequests, truncated: false, unresolved: null);
 }

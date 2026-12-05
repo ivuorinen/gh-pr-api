@@ -1,0 +1,9 @@
+---
+extends: default
+
+rules:
+  line-length:
+    # A pinned action is `uses: owner/repo@<40-char sha>  # vX.Y.Z`, which
+    # Renovate's github-actions manager reads as one line (ref and version
+    # comment together), so it cannot be wrapped. The longest is 113.
+    max: 120

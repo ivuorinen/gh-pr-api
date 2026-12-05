@@ -4,6 +4,7 @@ using System.Threading.RateLimiting;
 using GhPrApi.Caching;
 using GhPrApi.GitHub;
 using GhPrApi.Models;
+using GhPrApi.OpenApi;
 using GhPrApi.Options;
 using GhPrApi.Services;
 using Microsoft.AspNetCore.RateLimiting;
@@ -110,7 +111,7 @@ builder.Services.AddRateLimiter(options =>
     // The limiter is shared by all callers, so a client retrying blind spends everyone else's
     // permits. FixedWindowRateLimiter already knows when the window reopens; pass it on so one
     // wait replaces a retry storm.
-    options.OnRejected = (context, _) =>
+    options.OnRejected = async (context, _) =>
     {
         if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
         {
@@ -118,7 +119,13 @@ builder.Services.AddRateLimiter(options =>
                 ((int)retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
         }
 
-        return ValueTask.CompletedTask;
+        // The limiter writes no body, and the OpenAPI document declares Problem Details for the
+        // 429. Results.Problem writes it as JSON even when the ProblemDetails writer declines a
+        // text-only Accept, the same as the 400 and 503 responses; status-code pages fell back
+        // to text/plain there.
+        await Results.Problem(statusCode: StatusCodes.Status429TooManyRequests)
+            .ExecuteAsync(context.HttpContext)
+            .ConfigureAwait(false);
     };
 
     // Two budgets, not one. A cached read is cheap; ?refresh=true bypasses every tier and costs
@@ -161,12 +168,14 @@ app.MapGet("/health/ready", GetReadiness)
 app.MapGet("/api/github/open-pull-requests", GetOpenPullRequestsAsync)
     .WithName("GetOpenPullRequests")
     .WithSummary("Lists currently open pull requests across public, non-archived GitHub repositories owned by the configured account. Format via ?format=json|markdown|md|html, defaults to json.")
+    // One Produces per status code, the most Microsoft.AspNetCore.OpenApi 10.x documents on every
+    // runtime; TextResponseBodies adds the Markdown and HTML bodies.
     .Produces<PullRequestReport>()
-    .Produces<string>(StatusCodes.Status200OK, "text/markdown")
-    .Produces<string>(StatusCodes.Status200OK, "text/html")
     .ProducesProblem(StatusCodes.Status400BadRequest)
     .ProducesProblem(StatusCodes.Status429TooManyRequests)
     .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+    .AddOpenApiOperationTransformer(
+        TextResponseBodies.For(StatusCodes.Status200OK, StatusCodes.Status503ServiceUnavailable))
     .RequireRateLimiting(RateLimiterPolicies.GitHubApi);
 
 app.MapGet("/api/github/open-pull-requests.json", GetOpenPullRequestsJsonAsync)
@@ -181,10 +190,10 @@ app.MapGet("/api/github/open-pull-requests.json", GetOpenPullRequestsJsonAsync)
 app.MapGet("/api/github/open-pull-requests.html", GetOpenPullRequestsHtmlAsync)
     .WithName("GetOpenPullRequestsHtml")
     .WithSummary("Same as GET /api/github/open-pull-requests, rendered as an HTML page, regardless of ?format=.")
-    .Produces<string>(StatusCodes.Status200OK, "text/html")
+    .Produces<string>(contentType: "text/html")
     .ProducesProblem(StatusCodes.Status400BadRequest)
     .ProducesProblem(StatusCodes.Status429TooManyRequests)
-    .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+    .Produces<string>(StatusCodes.Status503ServiceUnavailable, "text/html")
     .RequireRateLimiting(RateLimiterPolicies.GitHubApi);
 
 app.Run();
@@ -209,11 +218,7 @@ static async Task<IResult> GetOpenPullRequestsAsync(
     string? owner,
     bool? refresh,
     string? format,
-    PullRequestReportService reports,
-    MarkdownReportFormatter markdown,
-    HtmlReportFormatter html,
-    IOptionsMonitor<GitHubOptions> gitHubOptions,
-    ILogger<Program> logger,
+    [AsParameters] ReportServices services,
     CancellationToken cancellationToken)
 {
     var responseFormat = ParseFormat(format);
@@ -225,30 +230,22 @@ static async Task<IResult> GetOpenPullRequestsAsync(
             statusCode: StatusCodes.Status400BadRequest);
     }
 
-    return await RenderReportAsync(responseFormat.Value, owner, refresh == true, reports, markdown, html, gitHubOptions, logger, cancellationToken).ConfigureAwait(false);
+    return await RenderReportAsync(responseFormat.Value, owner, refresh == true, services, cancellationToken).ConfigureAwait(false);
 }
 
 static Task<IResult> GetOpenPullRequestsJsonAsync(
     string? owner,
     bool? refresh,
-    PullRequestReportService reports,
-    MarkdownReportFormatter markdown,
-    HtmlReportFormatter html,
-    IOptionsMonitor<GitHubOptions> gitHubOptions,
-    ILogger<Program> logger,
+    [AsParameters] ReportServices services,
     CancellationToken cancellationToken) =>
-    RenderReportAsync(ResponseFormat.Json, owner, refresh == true, reports, markdown, html, gitHubOptions, logger, cancellationToken);
+    RenderReportAsync(ResponseFormat.Json, owner, refresh == true, services, cancellationToken);
 
 static Task<IResult> GetOpenPullRequestsHtmlAsync(
     string? owner,
     bool? refresh,
-    PullRequestReportService reports,
-    MarkdownReportFormatter markdown,
-    HtmlReportFormatter html,
-    IOptionsMonitor<GitHubOptions> gitHubOptions,
-    ILogger<Program> logger,
+    [AsParameters] ReportServices services,
     CancellationToken cancellationToken) =>
-    RenderReportAsync(ResponseFormat.Html, owner, refresh == true, reports, markdown, html, gitHubOptions, logger, cancellationToken);
+    RenderReportAsync(ResponseFormat.Html, owner, refresh == true, services, cancellationToken);
 
 static ResponseFormat? ParseFormat(string? format)
 {
@@ -270,13 +267,11 @@ static async Task<IResult> RenderReportAsync(
     ResponseFormat format,
     string? owner,
     bool refresh,
-    PullRequestReportService reports,
-    MarkdownReportFormatter markdown,
-    HtmlReportFormatter html,
-    IOptionsMonitor<GitHubOptions> gitHubOptions,
-    ILogger<Program> logger,
+    ReportServices services,
     CancellationToken cancellationToken)
 {
+    var (reports, markdown, html, gitHubOptions, logger) = services;
+
     // The upstream token belongs to the operator, and this endpoint is unauthenticated.
     // An unconstrained ?owner= let any caller point that token at an arbitrary account and,
     // with ?refresh=true, force a full uncached scan of it -- draining the token's quota.
@@ -313,7 +308,7 @@ static async Task<IResult> RenderReportAsync(
 
         return format switch
         {
-            ResponseFormat.Markdown => Results.Text("Unable to query GitHub.", "text/plain; charset=utf-8", statusCode: StatusCodes.Status503ServiceUnavailable),
+            ResponseFormat.Markdown => Results.Text("Unable to query GitHub.", "text/markdown; charset=utf-8", statusCode: StatusCodes.Status503ServiceUnavailable),
             ResponseFormat.Html => Results.Text(HtmlReportFormatter.FormatError("Unable to query GitHub."), "text/html; charset=utf-8", statusCode: StatusCodes.Status503ServiceUnavailable),
             _ => Results.Problem(title: "Unable to query GitHub.", statusCode: StatusCodes.Status503ServiceUnavailable),
         };
@@ -326,6 +321,17 @@ internal enum ResponseFormat
     Markdown,
     Html,
 }
+
+/// <summary>
+/// The services every report endpoint resolves from DI, bound as one handler parameter with
+/// <see cref="AsParametersAttribute"/>.
+/// </summary>
+internal sealed record ReportServices(
+    PullRequestReportService Reports,
+    MarkdownReportFormatter Markdown,
+    HtmlReportFormatter Html,
+    IOptionsMonitor<GitHubOptions> GitHubOptions,
+    ILogger<Program> Logger);
 
 internal static class RateLimiterPolicies
 {

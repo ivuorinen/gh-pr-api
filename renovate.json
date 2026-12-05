@@ -2,5 +2,72 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "local>ivuorinen/renovate-config"
+  ],
+  "minimumReleaseAge": "7 days",
+  "packageRules": [
+    {
+      "description": "Without this rule Renovate proposes no NuGet update at all. NuGet reads a bare PackageReference version as a minimum, and the shared preset's :preserveSemverRanges (rangeStrategy replace) updates only a range that the new release falls outside of, which a minimum never is; every NuGet bump in this repository's history came from Dependabot. bump rewrites the version to the new release.",
+      "matchDatasources": [
+        "nuget"
+      ],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "Keep the Dockerfile's pinned base-image digests current. The shared preset disables digest updates, and both stages are pinned by digest, so without this rule the images never pick up OS or runtime patches.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchFileNames": [
+        "Dockerfile"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "enabled": true
+    },
+    {
+      "description": "Update .NET in one pull request: the SDK (global.json and CI's dotnet-version) and the Microsoft packages released from the dotnet repositories, which config:recommended already groups as the dotnet monorepo, and the images in the rule below. global.json is copied into the build stage, so the SDK image has to carry the SDK it names. The runtime image may run ahead of the TargetFramework, because the app rolls forward (RollForward in Directory.Build.props). Typed fix because the group changes what ships, and a group takes one commit type.",
+      "extends": [
+        "monorepo:dotnet"
+      ],
+      "groupName": "dotnet",
+      "semanticCommitType": "fix"
+    },
+    {
+      "description": "The build and runtime images join the dotnet group above: monorepo:dotnet matches by source URL, and the images' is not one it lists. The group name is the branch name, so the two rules must spell it the same.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "mcr.microsoft.com/dotnet/**"
+      ],
+      "groupName": "dotnet",
+      "semanticCommitType": "fix"
+    },
+    {
+      "description": "These packages stay on the TargetFramework's major. An 11.x Microsoft.Extensions package ships app-local copies of shared-framework assemblies into a net10.0 app, Microsoft.AspNetCore 11.x packages target net11.0, and Microsoft.OpenApi 3.x is incompatible with Microsoft.AspNetCore.OpenApi 10.x (see GhPrApi.csproj). Lift together with the TargetFramework.",
+      "matchDatasources": [
+        "nuget"
+      ],
+      "matchPackageNames": [
+        "Microsoft.Extensions.**",
+        "Microsoft.AspNetCore.**",
+        "Microsoft.OpenApi"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The app's NuGet packages change what ships, so their commits are typed fix rather than chore.",
+      "matchFileNames": [
+        "src/GhPrApi/**"
+      ],
+      "matchManagers": [
+        "nuget"
+      ],
+      "semanticCommitType": "fix"
+    }
   ]
 }
