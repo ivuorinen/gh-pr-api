@@ -96,14 +96,16 @@ public sealed partial class DependencyNameDetector
             // trailing number came off read "major-widget-2" as "major-widget".
             var name = Spell(renovateMatch.Groups["dependency"].Value);
 
-            // A Docker digest update's branch is <image>-<tag>, the tag as written ("node-20"),
-            // which the branch alone cannot tell from a group's slug. Its title names the tag
-            // ("update node:20 docker digest to 5c2c5e1"), so exactly that comes off.
-            var digestTag = RenovateDockerDigestTitleRegex().Match(title);
-            var tagSuffix = $"-{Spell(digestTag.Groups["tag"].Value)}";
-            if (digestTag.Success && name.EndsWith(tagSuffix, StringComparison.OrdinalIgnoreCase))
+            // Some single-dependency branches end in a tag or a word instead of a version, which
+            // the branch alone cannot tell from a group's slug: a Docker digest update's is
+            // <image>-<tag> ("node-20", against a group's "widget-2"), and a digest, rollback or
+            // replacement update's ends in that word ("lodash-rollback", against a group named
+            // "tools rollback", whose update-type prefix has to come off instead). The title
+            // names the update, so exactly the suffix it names comes off.
+            var titledSuffix = RenovateTitledSuffix(title);
+            if (titledSuffix is not null && name.EndsWith(titledSuffix, StringComparison.OrdinalIgnoreCase))
             {
-                return NameOrNull(name[..^tagSuffix.Length]);
+                return NameOrNull(name[..^titledSuffix.Length]);
             }
 
             var unversioned = RenovateVersionSuffixRegex().Replace(name, string.Empty);
@@ -113,6 +115,41 @@ public sealed partial class DependencyNameDetector
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The suffix a Renovate title says its branch ends in, or null when the title names none.
+    /// </summary>
+    /// <remarks>
+    /// Renovate's default titles: "update node:20 docker digest to 5c2c5e1" for a Docker digest
+    /// (branch node-20), "update actions/checkout digest to 5c2c5e1" for any other digest
+    /// (actions-checkout-digest), "roll back dependency lodash to 4.17.20" (lodash-rollback) and
+    /// "replace dependency request with ..." (request-replacement). A group's title names the
+    /// group instead ("update tools rollback to v2 (major)"), so a slug ending in one of those
+    /// words keeps it, prefixed or not. A group named "tools digest" whose own update is a
+    /// digest has a single digest's title ("update tools digest to 5c2c5e1") and loses the
+    /// word there. A title edited out of these forms leaves the suffix on.
+    /// </remarks>
+    private static string? RenovateTitledSuffix(string title)
+    {
+        var dockerDigest = RenovateDockerDigestTitleRegex().Match(title);
+        if (dockerDigest.Success)
+        {
+            return $"-{Spell(dockerDigest.Groups["tag"].Value)}";
+        }
+
+        var update = RenovateUpdateTitleRegex().Match(title);
+        if (update.Groups["digest"].Success)
+        {
+            return "-digest";
+        }
+
+        if (update.Groups["rollback"].Success)
+        {
+            return "-rollback";
+        }
+
+        return update.Groups["replacement"].Success ? "-replacement" : null;
     }
 
     /// <summary>
@@ -215,18 +252,23 @@ public sealed partial class DependencyNameDetector
     [GeneratedRegex(@":(?<tag>\w[\w.-]*) docker digest\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RenovateDockerDigestTitleRegex();
 
-    // The update type Renovate puts in front of a group's slug, "major-<N>-" included.
-    [GeneratedRegex("^(?:major(?:-\\d+)?|minor|patch|digest|pin)-", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // Renovate's titles for a digest, rollback and replacement update. A digest's ends in the
+    // first 7 hex digits of the new digest, where a group's names a version ("to v2").
+    [GeneratedRegex(@"\b(?:(?<digest>digest to [0-9a-f]{7})|(?<rollback>roll back)|(?<replacement>replace))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RenovateUpdateTitleRegex();
+
+    // The update type Renovate puts in front of a group's slug, "major-<N>-" and
+    // "minor-<M>.<m>-" included.
+    [GeneratedRegex("^(?:major(?:-\\d+)?|minor(?:-\\d+\\.\\d+)?|patch|digest|pin)-", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RenovateUpdateTypeRegex();
 
     [GeneratedRegex("-(?:v?\\d+(?:\\.\\d+)*(?:[.-][a-z0-9]+)?|v?\\d+x|\\d+\\.x|latest)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DependabotVersionSuffixRegex();
 
-    // As Dependabot's, less a bare number: Renovate writes a version with a dot ("-2.x"), and a
-    // trailing bare number belongs to a group's slug ("widget-2"). Plus the words Renovate's
-    // default digest, rollback and replacement branches end in ("actions-checkout-digest"); a
-    // group whose own slug ends in one of them loses it too.
-    [GeneratedRegex("-(?:v?\\d+(?:\\.\\d+)*\\.(?:\\d+|x)(?:[.-][a-z0-9]+)?|v?\\d+x|latest|digest|rollback|replacement)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // The version Renovate ends a single dependency's branch in, always written with a dot
+    // ("-2.x", "-10.0.0"). A trailing bare number or word belongs to a group's slug ("widget-2",
+    // "tools-latest"); a Docker tag ("node-latest") comes off only where the title names it.
+    [GeneratedRegex("-v?\\d+(?:\\.\\d+)*\\.(?:\\d+|x)(?:[.-][a-z0-9]+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RenovateVersionSuffixRegex();
 
     [GeneratedRegex("(?:update|upgrade) (?:dependency )?(?<dependency>@?[a-z0-9][a-z0-9._/@-]+) (?:to|from)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

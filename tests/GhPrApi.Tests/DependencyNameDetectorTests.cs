@@ -81,21 +81,24 @@ public sealed class DependencyNameDetectorTests
     // A single dependency's Renovate branch ends in the version it updates to, which always has a
     // dot ("-0.x", "-10.0.0"); the version comes off and a leading "pin-" stays, as part of the
     // name. A group's branch has no version, and Renovate puts the update type in front of its slug
-    // ("major-", "major-<N>-", "patch-"); that comes off, so a group's updates share one name, and a
-    // trailing number stays, as part of the slug.
+    // ("major-", "major-<N>-", "minor-<M>.<m>-", "patch-"); that comes off, so a group's updates
+    // share one name, and a trailing number or word stays, as part of the slug.
     [Theory]
     [InlineData("renovate/major-react-monorepo", "react-monorepo")]
     [InlineData("renovate/patch-react-monorepo", "react-monorepo")]
     [InlineData("renovate/major-5-react-monorepo", "react-monorepo")]
+    [InlineData("renovate/minor-19.1-react-monorepo", "react-monorepo")]
     [InlineData("renovate/react-monorepo", "react-monorepo")]
     [InlineData("renovate/major-widget-2", "widget-2")]
     [InlineData("renovate/widget-2", "widget-2")]
+    [InlineData("renovate/major-tools-rollback", "tools-rollback")]
+    [InlineData("renovate/tools-rollback", "tools-rollback")]
+    [InlineData("renovate/major-tools-latest", "tools-latest")]
+    [InlineData("renovate/tools-latest", "tools-latest")]
+    [InlineData("renovate/major-tools-2x", "tools-2x")]
     [InlineData("renovate/pin-utils-0.x", "pin-utils")]
     [InlineData("renovate/major-utils-2.x", "major-utils")]
     [InlineData("renovate/eslint-10.0.0", "eslint")]
-    [InlineData("renovate/actions-checkout-digest", "actions-checkout")]
-    [InlineData("renovate/lodash-rollback", "lodash")]
-    [InlineData("renovate/request-replacement", "request")]
     public void Detect_tells_a_renovate_group_branch_from_a_single_dependency_one(string branch, string expected)
     {
         var pr = TestPullRequests.Create() with { Title = "chore(deps): update", Author = new("renovate", "Bot"), HeadRefName = branch };
@@ -105,13 +108,21 @@ public sealed class DependencyNameDetectorTests
         Assert.Equal(expected, result.Name);
     }
 
-    // A Docker digest update's branch ends in the tag as written, which only its title tells
-    // from a group's trailing number.
+    // A Docker digest update's branch ends in the tag as written, and a digest, rollback or
+    // replacement update's in that word, which only the title tells from the end of a group's
+    // slug. A pin- in front of the name stays, as it does in front of a version.
     [Theory]
     [InlineData("renovate/node-20", "chore(deps): update node:20 docker digest to 5c2c5e1", "node")]
     [InlineData("renovate/node-20-alpine", "Update node:20-alpine Docker digest to 5c2c5e1", "node")]
+    [InlineData("renovate/node-latest", "chore(deps): update node:latest docker digest to 5c2c5e1", "node")]
     [InlineData("renovate/widget-2", "chore(deps): update node:20 docker digest to 5c2c5e1", "widget-2")]
-    public void Detect_takes_the_tag_named_in_a_renovate_docker_digest_title_off_its_branch(string branch, string title, string expected)
+    [InlineData("renovate/actions-checkout-digest", "chore(deps): update actions/checkout digest to 5c2c5e1", "actions-checkout")]
+    [InlineData("renovate/pin-utils-digest", "Update pin-utils digest to 5c2c5e1", "pin-utils")]
+    [InlineData("renovate/lodash-rollback", "fix(deps): roll back dependency lodash to 4.17.20", "lodash")]
+    [InlineData("renovate/request-replacement", "Replace dependency request with request-lite 2.0.0", "request")]
+    [InlineData("renovate/major-tools-digest", "chore(deps): update tools digest to v3 (major)", "tools-digest")]
+    [InlineData("renovate/major-tools-rollback", "chore(deps): update tools rollback to v2 (major)", "tools-rollback")]
+    public void Detect_takes_off_only_the_suffix_a_renovate_title_names(string branch, string title, string expected)
     {
         var pr = TestPullRequests.Create() with { Title = title, Author = new("renovate", "Bot"), HeadRefName = branch };
 
