@@ -1,4 +1,3 @@
-using System.Globalization;
 using GhPrApi.Caching;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Caching.Distributed;
@@ -157,24 +156,6 @@ public sealed class SqliteDistributedCacheTests : IDisposable
         cache.Set("k", [2], Expires(TimeSpan.FromMinutes(5)));
 
         Assert.Equal([2], cache.Get("k"));
-    }
-
-    [Fact]
-    public void The_schema_version_written_matches_the_one_checked()
-    {
-        // PRAGMA arguments cannot be parameterised, so the version appears twice: as the
-        // SchemaVersion constant the constructor compares against, and as a literal inside the
-        // DDL. Bumping one and not the other would make every start discard a file it had just
-        // written. This is what keeps the two honest.
-        _ = Create(out _);
-        SqliteConnection.ClearAllPools();
-
-        using var connection = new SqliteConnection($"Data Source={_path}");
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = "PRAGMA user_version;";
-
-        Assert.Equal(SqliteDistributedCache.SchemaVersion, Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture));
     }
 
     [Fact]

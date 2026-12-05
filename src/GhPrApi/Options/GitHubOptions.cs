@@ -2,7 +2,7 @@ namespace GhPrApi.Options;
 
 public sealed class GitHubOptions
 {
-    public const string SectionName = "GitHub";
+    public static string SectionName { get; } = "GitHub";
 
     public string Owner { get; set; } = string.Empty;
 

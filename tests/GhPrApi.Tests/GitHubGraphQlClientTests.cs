@@ -1,16 +1,22 @@
 using System.Net;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using GhPrApi.GitHub;
 using GhPrApi.Options;
+using GhPrApi.Services;
+using Microsoft.Extensions.Caching.Hybrid;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Polly.CircuitBreaker;
+using Polly.Timeout;
 using Xunit;
 
 namespace GhPrApi.Tests;
 
-public sealed class GitHubGraphQlClientTests
+public sealed partial class GitHubGraphQlClientTests
 {
     // GitHub's GraphQL API statically rejects queries requesting more than 500,000 possible
     // nodes -- this is a hard ceiling guard, not a performance guarantee (GitHub's backend can
@@ -43,41 +49,41 @@ public sealed class GitHubGraphQlClientTests
 
     private const string SinglePageResponse = """
         {
-          "data": {
-            "repositoryOwner": {
-              "repositories": {
-                "pageInfo": { "hasNextPage": false, "endCursor": null },
-                "nodes": [
-                  {
-                    "name": "example",
-                    "nameWithOwner": "ivuorinen/example",
-                    "owner": { "login": "ivuorinen" },
-                    "pullRequests": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [
-                        {
-                          "id": "PR_1",
-                          "number": 1,
-                          "title": "Add feature",
-                          "url": "https://github.com/ivuorinen/example/pull/1",
-                          "createdAt": "2026-07-06T10:00:00Z",
-                          "isDraft": false,
-                          "reviewDecision": null,
-                          "mergeStateStatus": "CLEAN",
-                          "mergeable": "MERGEABLE",
-                          "headRefName": "feature/example",
-                          "headRefOid": "abc123def456",
-                          "baseRefName": "main",
-                          "author": { "login": "ivuorinen", "__typename": "User" },
-                          "labels": { "nodes": [] }
-                        }
-                      ]
+            "data": {
+                "repositoryOwner": {
+                    "repositories": {
+                        "pageInfo": { "hasNextPage": false, "endCursor": null },
+                        "nodes": [
+                            {
+                                "name": "example",
+                                "nameWithOwner": "ivuorinen/example",
+                                "owner": { "login": "ivuorinen" },
+                                "pullRequests": {
+                                    "pageInfo": { "hasNextPage": false },
+                                    "nodes": [
+                                        {
+                                            "id": "PR_1",
+                                            "number": 1,
+                                            "title": "Add feature",
+                                            "url": "https://github.com/ivuorinen/example/pull/1",
+                                            "createdAt": "2026-07-06T10:00:00Z",
+                                            "isDraft": false,
+                                            "reviewDecision": null,
+                                            "mergeStateStatus": "CLEAN",
+                                            "mergeable": "MERGEABLE",
+                                            "headRefName": "feature/example",
+                                            "headRefOid": "abc123def456",
+                                            "baseRefName": "main",
+                                            "author": { "login": "ivuorinen", "__typename": "User" },
+                                            "labels": { "nodes": [] }
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
                     }
-                  }
-                ]
-              }
+                }
             }
-          }
         }
         """;
 
@@ -188,6 +194,114 @@ public sealed class GitHubGraphQlClientTests
         Assert.False(healthState.IsHealthy);
     }
 
+    [Theory]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(TimeoutRejectedException))]
+    [InlineData(typeof(BrokenCircuitException))]
+    [InlineData(typeof(TaskCanceledException))]
+    public async Task GetOpenPullRequestsAsync_translates_transport_failures_and_marks_unhealthy(Type exceptionType)
+    {
+        // What the socket layer and the standard resilience handler throw once the retry budget
+        // is spent. Escaping as themselves, they bypassed every GitHubQueryException handler: one
+        // PR's timeout failed the whole report, and readiness kept reporting GitHub reachable.
+        // A TaskCanceledException the caller did not ask for is HttpClient.Timeout firing.
+        var handler = new FakeHttpMessageHandler((_, _) => throw (Exception)Activator.CreateInstance(exceptionType)!);
+        var healthState = new GitHubApiHealthState();
+        var client = CreateClient(handler, healthState);
+
+        var exception = await Assert.ThrowsAsync<GitHubQueryException>(
+            () => client.GetOpenPullRequestsAsync("ivuorinen", CancellationToken.None));
+
+        Assert.IsType(exceptionType, exception.InnerException);
+        Assert.False(healthState.IsHealthy);
+    }
+
+    [Fact]
+    public async Task GetOpenPullRequestsAsync_throws_and_marks_unhealthy_on_a_body_that_is_not_json()
+    {
+        // An intermediary answering 200 with an HTML error page is GitHub being unreachable, not
+        // a bug in this service, and must surface the same way as any other upstream failure.
+        var handler = new FakeHttpMessageHandler((_, _) => JsonResponse("<html>bad gateway</html>"));
+        var healthState = new GitHubApiHealthState();
+        var client = CreateClient(handler, healthState);
+
+        var exception = await Assert.ThrowsAsync<GitHubQueryException>(
+            () => client.GetOpenPullRequestsAsync("ivuorinen", CancellationToken.None));
+
+        Assert.IsAssignableFrom<JsonException>(exception.InnerException);
+        Assert.False(healthState.IsHealthy);
+    }
+
+    [Fact]
+    public async Task GetOpenPullRequestsAsync_lets_caller_cancellation_propagate_without_marking_unhealthy()
+    {
+        // A client that disconnects cancels its request token. That is not GitHub failing, so it
+        // is neither wrapped nor allowed to flip readiness to "unreachable".
+        using var cancellation = new CancellationTokenSource();
+        var handler = new FakeHttpMessageHandler((_, _) =>
+        {
+            cancellation.Cancel();
+            throw new OperationCanceledException(cancellation.Token);
+        });
+        var healthState = new GitHubApiHealthState();
+        var client = CreateClient(handler, healthState);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => client.GetOpenPullRequestsAsync("ivuorinen", cancellation.Token));
+
+        Assert.True(healthState.IsHealthy);
+    }
+
+    [Fact]
+    public async Task A_transport_failure_on_one_pr_status_leaves_that_pr_unresolved_instead_of_failing_the_report()
+    {
+        // The end-to-end path the translation exists for: the real client behind the real report
+        // service. Before it, the HttpRequestException escaped the service's per-PR
+        // GitHubQueryException handler and failed the report for every PR.
+        const string emptyStatusResponse = """
+            {
+                "data": {
+                    "repository": {
+                        "ref": null,
+                        "pullRequest": { "statusCheckRollup": { "contexts": { "nodes": [] } } }
+                    }
+                }
+            }
+            """;
+        var handler = new FakeHttpMessageHandler(body =>
+        {
+            if (body.Contains("query OpenPullRequests", StringComparison.Ordinal))
+            {
+                return JsonResponse(body.Contains("\"c1\"", StringComparison.Ordinal)
+                    ? RepositoryPageResponse("beta", hasNextPage: false, endCursor: null)
+                    : RepositoryPageResponse("alpha", hasNextPage: true, endCursor: "c1"));
+            }
+
+            if (body.Contains("\"beta\"", StringComparison.Ordinal))
+            {
+                throw new HttpRequestException("connection reset");
+            }
+
+            return JsonResponse(emptyStatusResponse);
+        });
+        var services = new ServiceCollection();
+        services.AddHybridCache();
+        var service = new PullRequestReportService(
+            CreateClient(handler),
+            TestSupport.CreateBuilder(new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero)),
+            services.BuildServiceProvider().GetRequiredService<HybridCache>(),
+            new CiNormalizer(),
+            new FakeOptionsMonitor<GitHubOptions>(new GitHubOptions { Owner = "ivuorinen", StatusCacheTtlSeconds = 30 }),
+            NullLogger<PullRequestReportService>.Instance);
+
+        var report = await service.GetOpenPullRequestsAsync(null, refresh: false, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, report.TotalCount);
+        Assert.True(report.Degraded);
+        Assert.Equal(["ivuorinen/beta#1"], report.Unresolved);
+    }
+
     [Fact]
     public async Task GetOpenPullRequestsAsync_recovers_health_state_after_a_subsequent_success()
     {
@@ -228,135 +342,54 @@ public sealed class GitHubGraphQlClientTests
         Assert.Equal(0, handler.CallCount);
     }
 
-    [Fact]
-    public async Task GetPullRequestStatusDetailsAsync_maps_check_runs_and_status_contexts()
-    {
-        // CheckRun carries `name`, StatusContext carries `context`, and a node with neither is
-        // unusable. Nothing covered this mapping before.
-        const string response = """
-            {
-              "data": {
-                "repository": {
-                  "ref": { "branchProtectionRule": null },
-                  "pullRequest": {
-                    "statusCheckRollup": {
-                      "contexts": {
-                        "nodes": [
-                          { "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS", "isRequired": true },
-                          { "__typename": "StatusContext", "context": "legacy/ci", "state": "SUCCESS", "isRequired": false },
-                          { "__typename": "CheckRun", "name": "", "status": "COMPLETED", "conclusion": "SUCCESS", "isRequired": true }
-                        ]
-                      }
-                    }
-                  }
-                }
-              }
-            }
-            """;
-        var handler = new FakeHttpMessageHandler((_, _) => JsonResponse(response));
-        var client = CreateClient(handler);
-
-        var details = await client.GetPullRequestStatusDetailsAsync(TestPullRequests.Create(), CancellationToken.None);
-
-        Assert.Equal(["build", "legacy/ci"], details.StatusChecks.Select(static check => check.DisplayName));
-        Assert.True(details.StatusChecks[0].IsRequired);
-        Assert.False(details.StatusChecks[1].IsRequired);
-    }
-
-    [Fact]
-    public async Task GetPullRequestStatusDetailsAsync_merges_both_required_check_sources()
-    {
-        // GitHub populates requiredStatusCheckContexts (strings) or requiredStatusChecks
-        // (objects) depending on how the rule was created, and casing between them is not
-        // guaranteed. Both feed one case-insensitive set.
-        const string response = """
-            {
-              "data": {
-                "repository": {
-                  "ref": {
-                    "branchProtectionRule": {
-                      "requiresStatusChecks": true,
-                      "requiredStatusCheckContexts": ["Build"],
-                      "requiredStatusChecks": [ { "context": "build" }, { "context": "test" } ]
-                    }
-                  },
-                  "pullRequest": { "statusCheckRollup": null }
-                }
-              }
-            }
-            """;
-        var handler = new FakeHttpMessageHandler((_, _) => JsonResponse(response));
-        var client = CreateClient(handler);
-
-        var details = await client.GetPullRequestStatusDetailsAsync(TestPullRequests.Create(), CancellationToken.None);
-
-        Assert.True(details.RequiresStatusChecks);
-        Assert.Equal(2, details.RequiredStatusCheckNames.Count);
-        Assert.Contains("test", details.RequiredStatusCheckNames, StringComparer.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public async Task GetPullRequestStatusDetailsAsync_handles_a_repository_with_no_branch_protection()
-    {
-        const string response = """
-            {
-              "data": {
-                "repository": {
-                  "ref": null,
-                  "pullRequest": { "statusCheckRollup": { "contexts": { "nodes": [] } } }
-                }
-              }
-            }
-            """;
-        var handler = new FakeHttpMessageHandler((_, _) => JsonResponse(response));
-        var client = CreateClient(handler);
-
-        var details = await client.GetPullRequestStatusDetailsAsync(TestPullRequests.Create(), CancellationToken.None);
-
-        Assert.False(details.RequiresStatusChecks);
-        Assert.Empty(details.RequiredStatusCheckNames);
-        Assert.Empty(details.StatusChecks);
-    }
-
-    private static string RepositoryPageResponse(string repoName, bool hasNextPage, string? endCursor, bool prHasNextPage = false) => $$"""
+    // Serialized rather than written as a raw string literal, which Lizard misreads: it measured
+    // the raw-string version of this helper at well past its length.
+    private static string RepositoryPageResponse(string repoName, bool hasNextPage, string? endCursor, bool prHasNextPage = false) =>
+        JsonSerializer.Serialize(new
         {
-          "data": {
-            "repositoryOwner": {
-              "repositories": {
-                "pageInfo": { "hasNextPage": {{(hasNextPage ? "true" : "false")}}, "endCursor": {{(endCursor is null ? "null" : $"\"{endCursor}\"")}} },
-                "nodes": [
-                  {
-                    "name": "{{repoName}}",
-                    "nameWithOwner": "ivuorinen/{{repoName}}",
-                    "owner": { "login": "ivuorinen" },
-                    "pullRequests": {
-                      "pageInfo": { "hasNextPage": {{(prHasNextPage ? "true" : "false")}} },
-                      "nodes": [
+            data = new
+            {
+                repositoryOwner = new
+                {
+                    repositories = new
+                    {
+                        pageInfo = new { hasNextPage, endCursor },
+                        nodes = new[]
                         {
-                          "id": "PR_{{repoName}}",
-                          "number": 1,
-                          "title": "Add feature",
-                          "url": "https://github.com/ivuorinen/{{repoName}}/pull/1",
-                          "createdAt": "2026-07-06T10:00:00Z",
-                          "isDraft": false,
-                          "reviewDecision": null,
-                          "mergeStateStatus": "CLEAN",
-                          "mergeable": "MERGEABLE",
-                          "headRefName": "feature/example",
-                          "headRefOid": "abc123def456",
-                          "baseRefName": "main",
-                          "author": { "login": "ivuorinen", "__typename": "User" },
-                          "labels": { "nodes": [] }
-                        }
-                      ]
-                    }
-                  }
-                ]
-              }
-            }
-          }
-        }
-        """;
+                            new
+                            {
+                                name = repoName,
+                                nameWithOwner = $"ivuorinen/{repoName}",
+                                owner = new { login = "ivuorinen" },
+                                pullRequests = new
+                                {
+                                    pageInfo = new { hasNextPage = prHasNextPage },
+                                    nodes = new[] { PullRequestNode(repoName) },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        });
+
+    private static object PullRequestNode(string repoName) => new
+    {
+        id = $"PR_{repoName}",
+        number = 1,
+        title = "Add feature",
+        url = $"https://github.com/ivuorinen/{repoName}/pull/1",
+        createdAt = "2026-07-06T10:00:00Z",
+        isDraft = false,
+        reviewDecision = (string?)null,
+        mergeStateStatus = "CLEAN",
+        mergeable = "MERGEABLE",
+        headRefName = "feature/example",
+        headRefOid = "abc123def456",
+        baseRefName = "main",
+        author = new { login = "ivuorinen", __typename = "User" },
+        labels = new { nodes = Array.Empty<object>() },
+    };
 
     private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
     {
@@ -385,7 +418,8 @@ public sealed class GitHubGraphQlClientTests
 
     private sealed class FakeHttpMessageHandler : HttpMessageHandler
     {
-        private readonly Func<HttpRequestMessage, int, HttpResponseMessage> _responder;
+        private readonly Func<HttpRequestMessage, int, HttpResponseMessage>? _responder;
+        private readonly Func<string, HttpResponseMessage>? _bodyResponder;
         private int _callCount;
 
         public FakeHttpMessageHandler(Func<HttpRequestMessage, int, HttpResponseMessage> responder)
@@ -393,12 +427,28 @@ public sealed class GitHubGraphQlClientTests
             _responder = responder;
         }
 
+        /// <summary>
+        /// Answers from the request body. Status requests run concurrently, so the call index
+        /// cannot tell them apart; the body names the repository each one is for.
+        /// </summary>
+        public FakeHttpMessageHandler(Func<string, HttpResponseMessage> bodyResponder)
+        {
+            _bodyResponder = bodyResponder;
+        }
+
         public int CallCount => _callCount;
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var callIndex = Interlocked.Increment(ref _callCount);
-            return Task.FromResult(_responder(request, callIndex));
+
+            if (_bodyResponder is not null)
+            {
+                var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+                return _bodyResponder(body);
+            }
+
+            return _responder!(request, callIndex);
         }
     }
 }

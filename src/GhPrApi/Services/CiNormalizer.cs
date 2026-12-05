@@ -23,16 +23,6 @@ public sealed class CiNormalizer
         "SKIPPED",
     };
 
-    private static readonly HashSet<string> PendingCheckRunStatuses = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "EXPECTED",
-        "IN_PROGRESS",
-        "PENDING",
-        "QUEUED",
-        "REQUESTED",
-        "WAITING",
-    };
-
     private static readonly HashSet<string> FailedStatusContextStates = new(StringComparer.OrdinalIgnoreCase)
     {
         "ERROR",
@@ -52,6 +42,22 @@ public sealed class CiNormalizer
             return NormalizedValues.Ci.Pending;
         }
 
+        var verdict = Judge(statusDetails);
+
+        // A first page of checks that is all green is not a pass: the checks past it can fail,
+        // or be required. Known required names do not change that. GitHub requires every check
+        // run and commit status that carries a required name, and one past the page can share
+        // the name of a green one on it.
+        return statusDetails.ChecksTruncated && verdict == NormalizedValues.Ci.Passing
+            ? NormalizedValues.Ci.Pending
+            : verdict;
+    }
+
+    /// <summary>
+    /// The verdict on the checks GitHub returned, before accounting for any it did not.
+    /// </summary>
+    private static string Judge(GitHubPullRequestStatusDetails statusDetails)
+    {
         var requiredChecks = SelectRequiredChecks(statusDetails).ToArray();
         if (requiredChecks.Length == 0)
         {

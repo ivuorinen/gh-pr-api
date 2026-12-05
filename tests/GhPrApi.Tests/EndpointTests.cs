@@ -121,6 +121,7 @@ public sealed class EndpointTests : IDisposable
         var response = await client.GetAsync("/api/github/open-pull-requests?format=markdown", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("text/markdown", response.Content.Headers.ContentType?.MediaType);
         Assert.Equal("Unable to query GitHub.", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 
@@ -143,7 +144,8 @@ public sealed class EndpointTests : IDisposable
     {
         // Microsoft.AspNetCore.OpenApi declares only Microsoft.OpenApi >= 2.0.0, so the
         // explicit reference that dodges GHSA-v5pm-xwqc-g5wc can drag the runtime across a
-        // major version. Document generation is where that surfaces, and it is the one
+        // major version, and the app itself rolls forward onto newer runtimes, whose ApiExplorer
+        // the 10.x generator reads. Document generation is where both surface, and it is the one
         // documented endpoint no other test touches.
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
@@ -153,18 +155,46 @@ public sealed class EndpointTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var paths = document.GetProperty("paths");
-        foreach (var route in new[]
-                 {
-                     "/api/github/open-pull-requests",
-                     "/api/github/open-pull-requests.json",
-                     "/api/github/open-pull-requests.html",
-                     "/health/live",
-                     "/health/ready",
-                 })
+        string[] routes =
+        [
+            "/api/github/open-pull-requests",
+            "/api/github/open-pull-requests.json",
+            "/api/github/open-pull-requests.html",
+            "/health/live",
+            "/health/ready",
+        ];
+        foreach (var route in routes)
         {
             Assert.True(paths.TryGetProperty(route, out _), $"OpenAPI document is missing {route}.");
         }
+
+        // Each response must declare the bodies the route actually sends. The format-negotiated
+        // route sends three per status code, of which its Produces declarations carry one and
+        // TextResponseBodies adds the rest; the JSON body keeps the generator's component schema.
+        const string negotiated = "/api/github/open-pull-requests";
+        Assert.Equal(["application/json", "text/html", "text/markdown"], MediaTypes(paths, negotiated, "200"));
+        Assert.Equal(
+            "#/components/schemas/PullRequestReport",
+            Response(paths, negotiated, "200").GetProperty("content").GetProperty("application/json")
+                .GetProperty("schema").GetProperty("$ref").GetString());
+        Assert.Equal(["application/problem+json", "text/html", "text/markdown"], MediaTypes(paths, negotiated, "503"));
+        Assert.Equal(["application/problem+json"], MediaTypes(paths, "/api/github/open-pull-requests.json", "503"));
+        Assert.Equal(["text/html"], MediaTypes(paths, "/api/github/open-pull-requests.html", "503"));
     }
+
+    private static JsonElement Response(JsonElement paths, string route, string statusCode) =>
+        paths.GetProperty(route).GetProperty("get").GetProperty("responses").GetProperty(statusCode);
+
+    /// <summary>
+    /// The media types one OpenAPI response declares, sorted so the assertion does not depend on
+    /// the order the generator emits them in.
+    /// </summary>
+    private static string[] MediaTypes(JsonElement paths, string route, string statusCode) =>
+    [
+        .. Response(paths, route, statusCode).GetProperty("content").EnumerateObject()
+            .Select(static mediaType => mediaType.Name)
+            .Order(StringComparer.Ordinal),
+    ];
 
     [Fact]
     public async Task Degraded_report_is_200_with_the_unresolved_list()
@@ -246,11 +276,18 @@ public sealed class EndpointTests : IDisposable
         Assert.False(body?.GitHubReachable);
     }
 
-    [Fact]
-    public async Task Eleventh_request_inside_one_window_is_rate_limited()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("text/markdown")]
+    [InlineData("text/html")]
+    public async Task Eleventh_request_inside_one_window_is_rate_limited(string? accept)
     {
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
+        if (accept is not null)
+        {
+            client.DefaultRequestHeaders.Accept.ParseAdd(accept);
+        }
 
         for (var i = 0; i < 10; i++)
         {
@@ -265,6 +302,13 @@ public sealed class EndpointTests : IDisposable
         // The limiter is shared by every caller, so a client retrying blind spends the permits
         // of everyone else. Retry-After turns that storm into a single wait.
         Assert.NotNull(rejected.Headers.RetryAfter);
+
+        // The OpenAPI document declares a ProblemDetails body for the 429, whatever the caller
+        // accepts: the 400 and 503 Problem Details ignore Accept too. The limiter itself writes
+        // no body, and the ProblemDetails writer declines a text-only Accept.
+        Assert.Equal("application/problem+json", rejected.Content.Headers.ContentType?.MediaType);
+        var problem = await rejected.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+        Assert.Equal(429, problem.GetProperty("status").GetInt32());
     }
 
     [Fact]
@@ -362,6 +406,9 @@ public sealed class EndpointTests : IDisposable
 
         public Task<GitHubOpenPullRequestsResult> GetOpenPullRequestsAsync(string owner, CancellationToken cancellationToken)
         {
+            // The endpoint resolves the owner before the client sees it, as the real client needs.
+            ArgumentException.ThrowIfNullOrWhiteSpace(owner);
+            cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref _callCount);
 
             return Throws
@@ -371,6 +418,8 @@ public sealed class EndpointTests : IDisposable
 
         public Task<GitHubPullRequestStatusDetails> GetPullRequestStatusDetailsAsync(GitHubPullRequest pullRequest, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (FailStatusForNumber == pullRequest.Number)
             {
                 return Task.FromException<GitHubPullRequestStatusDetails>(

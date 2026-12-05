@@ -29,29 +29,37 @@ public sealed class SqliteDistributedCache : IDistributedCache
 {
     private static readonly TimeSpan CleanupInterval = TimeSpan.FromMinutes(1);
 
-    // Bump this AND the literal in EnsureSchema together for any change to the schema.
-    // A cache file outlives the binary that wrote it (the image declares VOLUME ["/data"], by
-    // design), and CREATE TABLE IF NOT EXISTS silently accepts an older shape — every write
-    // would then fail into the fail-open catch, leaving a permanently dead tier whose only
-    // symptom is log noise. The file is disposable, so a mismatch drops the table rather than
-    // migrating it. The two values are kept in step by
-    // SqliteDistributedCacheTests.The_schema_version_written_matches_the_one_checked.
-    internal const int SchemaVersion = 1;
+    // Bump this for any change to the schema. A cache file outlives the binary that wrote it (the
+    // image declares VOLUME ["/data"], by design), and CREATE TABLE IF NOT EXISTS silently
+    // accepts an older shape — every write would then fail into the fail-open catch, leaving a
+    // permanently dead tier whose only symptom is log noise. The file is disposable, so a
+    // mismatch drops the table rather than migrating it.
+    // EnsureSchema writes the same number into its DDL as a literal, and the two have to agree:
+    // PRAGMA arguments cannot be parameterised, and SQL text that is not a plain literal reads to
+    // static analysis as SQL built at runtime. A mismatch would discard the cache on every start,
+    // which Entries_survive_a_new_instance_over_the_same_file catches.
+    private const int SchemaVersion = 1;
 
     private readonly string _connectionString;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger _logger;
     private long _lastCleanupTicks;
 
+    public SqliteDistributedCache(string databasePath, TimeProvider timeProvider)
+        : this(databasePath, timeProvider, NullLogger<SqliteDistributedCache>.Instance)
+    {
+    }
+
     public SqliteDistributedCache(
         string databasePath,
         TimeProvider timeProvider,
-        ILogger<SqliteDistributedCache>? logger = null)
+        ILogger<SqliteDistributedCache> logger)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(logger);
 
-        _logger = logger ?? (ILogger)NullLogger<SqliteDistributedCache>.Instance;
+        _logger = logger;
 
         _timeProvider = timeProvider;
         _connectionString = new SqliteConnectionStringBuilder
@@ -137,29 +145,32 @@ public sealed class SqliteDistributedCache : IDistributedCache
         // No sliding expiration, so there is nothing to extend.
     }
 
-    public Task<byte[]?> GetAsync(string key, CancellationToken token = default)
+    // The async members are explicit: HybridCache reaches them only through IDistributedCache,
+    // whose declarations carry the token's default, so these declare none of their own.
+    Task<byte[]?> IDistributedCache.GetAsync(string key, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         return Task.FromResult(Get(key));
     }
 
-    public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default)
+    Task IDistributedCache.SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         Set(key, value, options);
         return Task.CompletedTask;
     }
 
-    public Task RemoveAsync(string key, CancellationToken token = default)
+    Task IDistributedCache.RemoveAsync(string key, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         Remove(key);
         return Task.CompletedTask;
     }
 
-    public Task RefreshAsync(string key, CancellationToken token = default)
+    Task IDistributedCache.RefreshAsync(string key, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        Refresh(key);
         return Task.CompletedTask;
     }
 
@@ -202,11 +213,7 @@ public sealed class SqliteDistributedCache : IDistributedCache
     {
         using var command = connection.CreateCommand();
 
-        // Inline, not a hoisted constant: PRAGMA arguments cannot be parameterised, so
-        // user_version has to be a literal, and assigning CommandText from anything other than a
-        // literal reads as SQL injection to static analysis. There is only one call site.
-        // The literal below must stay in step with SchemaVersion above; the test
-        // The_schema_version_written_matches_the_one_checked enforces that.
+        // user_version is SchemaVersion, written out: see the comment there.
         command.CommandText = """
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS cache (

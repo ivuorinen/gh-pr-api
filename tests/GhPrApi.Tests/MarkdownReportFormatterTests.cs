@@ -34,20 +34,20 @@ public sealed class MarkdownReportFormatterTests
             RequiresStatusChecks: true);
         var pullRequests = new[]
         {
-            TestPullRequests.Create(
-                number: 1,
-                title: "Add feature",
-                createdAt: now.AddDays(-1),
-                authorLogin: "ivuorinen",
-                authorType: "User"),
-            TestPullRequests.Create(
-                number: 2,
-                title: "chore(deps): update eslint to v10",
-                createdAt: now.AddDays(-5),
-                authorLogin: "renovate[bot]",
-                authorType: "Bot",
-                headRefName: "renovate/eslint-10.0.0",
-                statusDetails: statusDetails),
+            TestPullRequests.Create(number: 1) with
+            {
+                Title = "Add feature",
+                CreatedAt = now.AddDays(-1),
+                Author = new("ivuorinen", "User"),
+            },
+            TestPullRequests.Create(number: 2) with
+            {
+                Title = "chore(deps): update eslint to v10",
+                CreatedAt = now.AddDays(-5),
+                Author = new("renovate[bot]", "Bot"),
+                HeadRefName = "renovate/eslint-10.0.0",
+                StatusDetails = statusDetails,
+            },
         };
         var report = builder.Build("ivuorinen", pullRequests);
         var formatter = new MarkdownReportFormatter();
@@ -68,14 +68,14 @@ public sealed class MarkdownReportFormatterTests
         var builder = CreateBuilder(now);
         var pullRequests = new[]
         {
-            TestPullRequests.Create(number: 1, title: "Add feature", createdAt: now.AddDays(-1)),
-            TestPullRequests.Create(
-                number: 2,
-                title: "fix CVE-2026-12345",
-                createdAt: now.AddDays(-2),
-                authorLogin: "dependabot[bot]",
-                authorType: "Bot",
-                headRefName: "dependabot/npm_and_yarn/example-1.2.3"),
+            TestPullRequests.Create(number: 1) with { Title = "Add feature", CreatedAt = now.AddDays(-1) },
+            TestPullRequests.Create(number: 2) with
+            {
+                Title = "fix CVE-2026-12345",
+                CreatedAt = now.AddDays(-2),
+                Author = new("dependabot[bot]", "Bot"),
+                HeadRefName = "dependabot/npm_and_yarn/example-1.2.3",
+            },
         };
         var report = builder.Build("ivuorinen", pullRequests);
         var formatter = new MarkdownReportFormatter();
@@ -95,9 +95,11 @@ public sealed class MarkdownReportFormatterTests
         // had this guarantee since the start; this is the same one for the text format.
         var now = new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero);
         var builder = CreateBuilder(now);
-        var pullRequest = TestPullRequests.Create(
-            title: "<img src=x onerror=alert(1)> [bot]: https://evil.example",
-            createdAt: now);
+        var pullRequest = TestPullRequests.Create() with
+        {
+            Title = "<img src=x onerror=alert(1)> [bot]: https://evil.example",
+            CreatedAt = now,
+        };
         var report = builder.Build("ivuorinen", [pullRequest]);
         var formatter = new MarkdownReportFormatter();
 

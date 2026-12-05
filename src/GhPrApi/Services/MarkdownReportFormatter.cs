@@ -84,10 +84,9 @@ public sealed class MarkdownReportFormatter
             .Append(": ")
             .Append(Escape(pullRequest.Title))
             .Append(" — ")
-            // Not escaped: GitHub logins are alphanumerics and hyphens, plus the "[bot]" suffix
-            // GitHub itself appends. The only thing "[bot]" could become is a shortcut reference
-            // link, and that needs a "[bot]: url" definition, which the escaped title above can
-            // no longer smuggle in. Escaping it would backslash every robot PR for nothing.
+            // Not escaped: GitHub restricts logins to alphanumerics and single hyphens, so a login
+            // cannot introduce Markdown or HTML. That holds for bots too: the GraphQL API, this
+            // service's only source, returns their logins without the REST API's "[bot]" suffix.
             .Append(pullRequest.Author)
             .Append(" — open ")
             .Append(pullRequest.Age)

@@ -32,10 +32,13 @@ public sealed record GitHubPullRequest(
 // RequiredStatusCheckNames is a list, not a set: HybridCache's L2 serializes every cached
 // value and System.Text.Json cannot deserialize IReadOnlySet<T>. De-duplication still happens
 // in the HashSet inside GitHubGraphQlClient before the conversion.
+// ChecksTruncated: GitHub had more checks than StatusCheckLimitPerPullRequest (at most 100, its
+// page size), so StatusChecks is the first page only.
 public sealed record GitHubPullRequestStatusDetails(
     IReadOnlyList<GitHubStatusCheck> StatusChecks,
     IReadOnlyList<string> RequiredStatusCheckNames,
-    bool RequiresStatusChecks);
+    bool RequiresStatusChecks,
+    bool ChecksTruncated = false);
 
 public sealed record GitHubStatusCheck(
     string TypeName,

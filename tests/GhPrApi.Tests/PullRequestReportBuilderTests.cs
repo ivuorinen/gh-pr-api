@@ -72,26 +72,26 @@ public sealed class PullRequestReportBuilderTests
         var builder = CreateBuilder(now);
         var pullRequests = new[]
         {
-            TestPullRequests.Create(
-                number: 1,
-                title: "Add feature",
-                createdAt: now.AddDays(-1),
-                authorLogin: "ivuorinen",
-                authorType: "User"),
-            TestPullRequests.Create(
-                number: 2,
-                title: "chore(deps): update eslint to v10",
-                createdAt: now.AddDays(-2),
-                authorLogin: "renovate[bot]",
-                authorType: "Bot",
-                headRefName: "renovate/eslint-10.0.0"),
-            TestPullRequests.Create(
-                number: 3,
-                title: "fix CVE-2026-12345",
-                createdAt: now.AddDays(-4),
-                authorLogin: "dependabot[bot]",
-                authorType: "Bot",
-                headRefName: "dependabot/npm_and_yarn/example-1.2.3"),
+            TestPullRequests.Create(number: 1) with
+            {
+                Title = "Add feature",
+                CreatedAt = now.AddDays(-1),
+                Author = new("ivuorinen", "User"),
+            },
+            TestPullRequests.Create(number: 2) with
+            {
+                Title = "chore(deps): update eslint to v10",
+                CreatedAt = now.AddDays(-2),
+                Author = new("renovate[bot]", "Bot"),
+                HeadRefName = "renovate/eslint-10.0.0",
+            },
+            TestPullRequests.Create(number: 3) with
+            {
+                Title = "fix CVE-2026-12345",
+                CreatedAt = now.AddDays(-4),
+                Author = new("dependabot[bot]", "Bot"),
+                HeadRefName = "dependabot/npm_and_yarn/example-1.2.3",
+            },
         };
 
         var report = builder.Build("ivuorinen", pullRequests);
@@ -114,11 +114,13 @@ public sealed class PullRequestReportBuilderTests
             [new GitHubStatusCheck("CheckRun", "build", "COMPLETED", "FAILURE", State: null, IsRequired: true)],
             ["build"],
             RequiresStatusChecks: true);
-        var pullRequest = TestPullRequests.Create(
-            title: "fix CVE-2026-12345",
-            createdAt: now.AddDays(-4),
-            isDraft: true,
-            statusDetails: statusDetails);
+        var pullRequest = TestPullRequests.Create() with
+        {
+            Title = "fix CVE-2026-12345",
+            CreatedAt = now.AddDays(-4),
+            IsDraft = true,
+            StatusDetails = statusDetails,
+        };
 
         var report = builder.Build("ivuorinen", [pullRequest]);
         var item = Assert.Single(report.Groups[0].PullRequests!);
@@ -133,18 +135,16 @@ public sealed class PullRequestReportBuilderTests
     {
         var now = new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero);
         var builder = CreateBuilder(now);
-        var first = TestPullRequests.Create(
-            repositoryNameWithOwner: "ivuorinen/one",
-            number: 1,
-            authorLogin: "renovate[bot]",
-            authorType: "Bot",
-            headRefName: "renovate/eslint-10.0.0");
-        var second = TestPullRequests.Create(
-            repositoryNameWithOwner: "ivuorinen/two",
-            number: 2,
-            authorLogin: "renovate[bot]",
-            authorType: "Bot",
-            headRefName: "renovate/eslint-10.0.0");
+        var first = TestPullRequests.Create("ivuorinen/one", number: 1) with
+        {
+            Author = new("renovate[bot]", "Bot"),
+            HeadRefName = "renovate/eslint-10.0.0",
+        };
+        var second = TestPullRequests.Create("ivuorinen/two", number: 2) with
+        {
+            Author = new("renovate[bot]", "Bot"),
+            HeadRefName = "renovate/eslint-10.0.0",
+        };
 
         var report = builder.Build("ivuorinen", [first, second]);
         var robots = Assert.Single(report.Groups, static group => group.Key == NormalizedValues.Group.RobotsKey);
@@ -161,9 +161,9 @@ public sealed class PullRequestReportBuilderTests
         var builder = CreateBuilder(now);
         var pullRequests = new[]
         {
-            TestPullRequests.Create(number: 1, createdAt: now.AddDays(-1)),
-            TestPullRequests.Create(number: 5, createdAt: now.AddDays(-5)),
-            TestPullRequests.Create(number: 3, createdAt: now.AddDays(-3)),
+            TestPullRequests.Create(number: 1) with { CreatedAt = now.AddDays(-1) },
+            TestPullRequests.Create(number: 5) with { CreatedAt = now.AddDays(-5) },
+            TestPullRequests.Create(number: 3) with { CreatedAt = now.AddDays(-3) },
         };
 
         var report = builder.Build("ivuorinen", pullRequests);
@@ -188,12 +188,12 @@ public sealed class PullRequestReportBuilderTests
             RequiresStatusChecks: true);
         var pullRequests = new[]
         {
-            TestPullRequests.Create(number: 1, statusDetails: failingChecks),
+            TestPullRequests.Create(number: 1) with { StatusDetails = failingChecks },
             TestPullRequests.Create(number: 2) with { StatusUnresolved = true },
-            TestPullRequests.Create(number: 3, statusDetails: pendingChecks),
-            TestPullRequests.Create(number: 4, isDraft: true),
-            TestPullRequests.Create(number: 5, mergeStateStatus: "DIRTY", mergeable: "CONFLICTING"),
-            TestPullRequests.Create(number: 6, reviewDecision: "CHANGES_REQUESTED"),
+            TestPullRequests.Create(number: 3) with { StatusDetails = pendingChecks },
+            TestPullRequests.Create(number: 4) with { IsDraft = true },
+            TestPullRequests.Create(number: 5) with { MergeStateStatus = "DIRTY", Mergeable = "CONFLICTING" },
+            TestPullRequests.Create(number: 6) with { ReviewDecision = "CHANGES_REQUESTED" },
         };
 
         var report = builder.Build("ivuorinen", pullRequests);
@@ -215,7 +215,7 @@ public sealed class PullRequestReportBuilderTests
             [],
             RequiresStatusChecks: false);
 
-        var report = builder.Build("ivuorinen", [TestPullRequests.Create(number: 1, statusDetails: unprotectedAndRed)]);
+        var report = builder.Build("ivuorinen", [TestPullRequests.Create(number: 1) with { StatusDetails = unprotectedAndRed }]);
 
         Assert.Equal(NormalizedValues.Ci.Failing, report.Groups.SelectMany(static g => g.PullRequests ?? []).Single().Ci);
         Assert.DoesNotContain(report.Groups, static group => group.Key == NormalizedValues.Group.EasyWinsKey);
@@ -226,11 +226,11 @@ public sealed class PullRequestReportBuilderTests
     {
         var now = new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero);
         var builder = CreateBuilder(now);
-        var pullRequest = TestPullRequests.Create(
-            number: 7,
-            authorLogin: "renovate[bot]",
-            authorType: "Bot",
-            headRefName: "renovate/eslint-10.0.0");
+        var pullRequest = TestPullRequests.Create(number: 7) with
+        {
+            Author = new("renovate[bot]", "Bot"),
+            HeadRefName = "renovate/eslint-10.0.0",
+        };
 
         var report = builder.Build("ivuorinen", [pullRequest]);
 
@@ -247,8 +247,8 @@ public sealed class PullRequestReportBuilderTests
     {
         var builder = CreateBuilder(new DateTimeOffset(2026, 7, 6, 12, 0, 0, TimeSpan.Zero));
 
-        var truncatedEmpty = builder.Build("ivuorinen", [], truncated: true);
-        var truncatedNonEmpty = builder.Build("ivuorinen", [TestPullRequests.Create()], truncated: true);
+        var truncatedEmpty = builder.Build("ivuorinen", [], truncated: true, unresolved: null);
+        var truncatedNonEmpty = builder.Build("ivuorinen", [TestPullRequests.Create()], truncated: true, unresolved: null);
 
         Assert.True(truncatedEmpty.Truncated);
         Assert.True(truncatedNonEmpty.Truncated);

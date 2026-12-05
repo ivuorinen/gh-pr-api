@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using GhPrApi.Options;
 using Microsoft.Extensions.Options;
+using Polly;
 
 namespace GhPrApi.GitHub;
 
@@ -22,95 +23,98 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
 
     private const string OpenPullRequestsQuery = """
         query OpenPullRequests($owner: String!, $repoCursor: String, $repoPageSize: Int!, $prLimit: Int!) {
-          repositoryOwner(login: $owner) {
-            repositories(
-              first: $repoPageSize
-              after: $repoCursor
-              isArchived: false
-              visibility: PUBLIC
-              orderBy: { field: NAME, direction: ASC }
-            ) {
-              pageInfo {
-                hasNextPage
-                endCursor
-              }
-              nodes {
-                name
-                nameWithOwner
-                owner {
-                  login
-                }
-                pullRequests(
-                  first: $prLimit
-                  states: OPEN
-                  orderBy: { field: CREATED_AT, direction: ASC }
+            repositoryOwner(login: $owner) {
+                repositories(
+                    first: $repoPageSize
+                    after: $repoCursor
+                    isArchived: false
+                    visibility: PUBLIC
+                    orderBy: { field: NAME, direction: ASC }
                 ) {
-                  pageInfo {
-                    hasNextPage
-                  }
-                  nodes {
-                    id
-                    number
-                    title
-                    url
-                    createdAt
-                    isDraft
-                    reviewDecision
-                    mergeStateStatus
-                    mergeable
-                    headRefName
-                    headRefOid
-                    baseRefName
-                    author {
-                      login
-                      __typename
+                    pageInfo {
+                        hasNextPage
+                        endCursor
                     }
-                    labels(first: 20) {
-                      nodes {
+                    nodes {
                         name
-                      }
+                        nameWithOwner
+                        owner {
+                            login
+                        }
+                        pullRequests(
+                            first: $prLimit
+                            states: OPEN
+                            orderBy: { field: CREATED_AT, direction: ASC }
+                        ) {
+                            pageInfo {
+                                hasNextPage
+                            }
+                            nodes {
+                                id
+                                number
+                                title
+                                url
+                                createdAt
+                                isDraft
+                                reviewDecision
+                                mergeStateStatus
+                                mergeable
+                                headRefName
+                                headRefOid
+                                baseRefName
+                                author {
+                                    login
+                                    __typename
+                                }
+                                labels(first: 20) {
+                                    nodes {
+                                        name
+                                    }
+                                }
+                            }
+                        }
                     }
-                  }
                 }
-              }
             }
-          }
         }
         """;
 
     private const string PullRequestStatusQuery = """
         query PullRequestStatus($owner: String!, $name: String!, $number: Int!, $baseRefQualifiedName: String!, $contextLimit: Int!) {
-          repository(owner: $owner, name: $name) {
-            ref(qualifiedName: $baseRefQualifiedName) {
-              branchProtectionRule {
-                requiresStatusChecks
-                requiredStatusCheckContexts
-                requiredStatusChecks {
-                  context
-                }
-              }
-            }
-            pullRequest(number: $number) {
-              statusCheckRollup {
-                contexts(first: $contextLimit) {
-                  nodes {
-                    __typename
-                    ... on CheckRun {
-                      name
-                      status
-                      conclusion
-                      isRequired(pullRequestNumber: $number)
+            repository(owner: $owner, name: $name) {
+                ref(qualifiedName: $baseRefQualifiedName) {
+                    branchProtectionRule {
+                        requiresStatusChecks
+                        requiredStatusCheckContexts
+                        requiredStatusChecks {
+                            context
+                        }
                     }
-                    ... on StatusContext {
-                      context
-                      state
-                      isRequired(pullRequestNumber: $number)
-                    }
-                  }
                 }
-              }
+                pullRequest(number: $number) {
+                    statusCheckRollup {
+                        contexts(first: $contextLimit) {
+                            pageInfo {
+                                hasNextPage
+                            }
+                            nodes {
+                                __typename
+                                ... on CheckRun {
+                                    name
+                                    status
+                                    conclusion
+                                    isRequired(pullRequestNumber: $number)
+                                }
+                                ... on StatusContext {
+                                    context
+                                    state
+                                    isRequired(pullRequestNumber: $number)
+                                }
+                            }
+                        }
+                    }
+                }
             }
-          }
         }
         """;
 
@@ -157,28 +161,8 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
         {
             var remainingRepositories = repositoryLimit - repositoriesRead;
             var currentPageSize = Math.Min(repoPageSize, remainingRepositories);
-
-            var response = await ExecuteAsync<OpenPullRequestsData>(
-                OpenPullRequestsQuery,
-                new
-                {
-                    owner,
-                    repoCursor,
-                    repoPageSize = currentPageSize,
-                    prLimit,
-                },
-                cancellationToken).ConfigureAwait(false);
-
-            var repositories = response.RepositoryOwner?.Repositories;
-            if (repositories is null)
-            {
-                // GitHub answers an unknown login with a null repositoryOwner, HTTP 200 and no
-                // errors array, so this is the only place a misspelled, renamed or deleted owner
-                // can be detected. Returning an empty result would make that misconfiguration
-                // byte-identical to a legitimate "no open PRs" -- permanently green, permanently
-                // empty, with nothing for an operator to notice.
-                throw new GitHubQueryException($"GitHub owner '{owner}' was not found.");
-            }
+            var repositories = await GetRepositoryPageAsync(owner, repoCursor, currentPageSize, prLimit, cancellationToken)
+                .ConfigureAwait(false);
 
             foreach (var repository in repositories.Nodes.Where(static node => node is not null).Cast<RepositoryNode>())
             {
@@ -225,28 +209,67 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
             },
             cancellationToken).ConfigureAwait(false);
 
-        var nodes = response.Repository?.PullRequest?.StatusCheckRollup?.Contexts?.Nodes ?? [];
-        var checks = nodes
-            .Where(static node => node is not null)
-            .Cast<StatusCheckNode>()
-            .Select(static node =>
-            {
-                var displayName = !string.IsNullOrWhiteSpace(node.Name)
-                    ? node.Name
-                    : node.Context ?? string.Empty;
-
-                return new GitHubStatusCheck(
-                    node.TypeName,
-                    displayName,
-                    node.Status,
-                    node.Conclusion,
-                    node.State,
-                    node.IsRequired);
-            })
-            .Where(static check => !string.IsNullOrWhiteSpace(check.DisplayName))
-            .ToArray();
-
+        var contexts = response.Repository?.PullRequest?.StatusCheckRollup?.Contexts;
         var branchProtectionRule = response.Repository?.Ref?.BranchProtectionRule;
+
+        return new GitHubPullRequestStatusDetails(
+            MapStatusChecks(contexts),
+            // RequiredNames de-duplicates case-insensitively; the array keeps that result while
+            // staying serializable, which IReadOnlySet is not under System.Text.Json.
+            RequiredNames(branchProtectionRule).ToArray(),
+            branchProtectionRule?.RequiresStatusChecks == true,
+            ChecksTruncated: contexts?.PageInfo?.HasNextPage == true);
+    }
+
+    private async Task<RepositoryConnection> GetRepositoryPageAsync(
+        string owner,
+        string? repoCursor,
+        int repoPageSize,
+        int prLimit,
+        CancellationToken cancellationToken)
+    {
+        var response = await ExecuteAsync<OpenPullRequestsData>(
+            OpenPullRequestsQuery,
+            new
+            {
+                owner,
+                repoCursor,
+                repoPageSize,
+                prLimit,
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        // GitHub answers an unknown login with a null repositoryOwner, HTTP 200 and no errors
+        // array, so this is the only place a misspelled, renamed or deleted owner can be
+        // detected. Returning an empty result would make that misconfiguration byte-identical to
+        // a legitimate "no open PRs" -- permanently green, permanently empty, with nothing for
+        // an operator to notice.
+        return response.RepositoryOwner?.Repositories
+            ?? throw new GitHubQueryException($"GitHub owner '{owner}' was not found.");
+    }
+
+    private static GitHubStatusCheck[] MapStatusChecks(StatusCheckContextConnection? contexts) => (contexts?.Nodes ?? [])
+        .Where(static node => node is not null)
+        .Cast<StatusCheckNode>()
+        .Select(static node =>
+        {
+            var displayName = !string.IsNullOrWhiteSpace(node.Name)
+                ? node.Name
+                : node.Context ?? string.Empty;
+
+            return new GitHubStatusCheck(
+                node.TypeName,
+                displayName,
+                node.Status,
+                node.Conclusion,
+                node.State,
+                node.IsRequired);
+        })
+        .Where(static check => !string.IsNullOrWhiteSpace(check.DisplayName))
+        .ToArray();
+
+    private static HashSet<string> RequiredNames(BranchProtectionRuleNode? branchProtectionRule)
+    {
         var requiredNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var context in branchProtectionRule?.RequiredStatusCheckContexts ?? [])
@@ -265,12 +288,7 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
             }
         }
 
-        return new GitHubPullRequestStatusDetails(
-            checks,
-            // The HashSet above de-duplicates case-insensitively; the array keeps that result
-            // while staying serializable, which IReadOnlySet is not under System.Text.Json.
-            requiredNames.ToArray(),
-            branchProtectionRule?.RequiresStatusChecks == true);
+        return requiredNames;
     }
 
     private async Task<TData> ExecuteAsync<TData>(
@@ -286,10 +304,29 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
         };
         message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", GetToken());
 
-        using var response = await _httpClient.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        HttpResponseMessage sent;
+        try
+        {
+            sent = await _httpClient.SendAsync(message, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
+        {
+            throw TransportFailure(ex);
+        }
+
+        using var response = sent;
         if (!response.IsSuccessStatusCode)
         {
-            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            string body;
+            try
+            {
+                body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
+            {
+                body = $"(body unreadable: {ex.GetType().Name})";
+            }
+
             _logger.LogWarning(
                 "GitHub GraphQL query failed with HTTP {StatusCode}: {Body}",
                 (int)response.StatusCode,
@@ -298,9 +335,17 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
             throw new GitHubQueryException($"GitHub GraphQL query failed with HTTP {(int)response.StatusCode}.");
         }
 
-        var graphQlResponse = await response.Content
-            .ReadFromJsonAsync<GraphQlResponse<TData>>(JsonOptions, cancellationToken)
-            .ConfigureAwait(false);
+        GraphQlResponse<TData>? graphQlResponse;
+        try
+        {
+            graphQlResponse = await response.Content
+                .ReadFromJsonAsync<GraphQlResponse<TData>>(JsonOptions, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is JsonException || IsTransportFailure(ex, cancellationToken))
+        {
+            throw TransportFailure(ex);
+        }
 
         if (graphQlResponse is null)
         {
@@ -324,6 +369,35 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
 
         _healthState.RecordSuccess();
         return graphQlResponse.Data;
+    }
+
+    /// <summary>
+    /// Whether an exception raised while sending a request or reading its body is an upstream
+    /// failure rather than the caller giving up. The standard resilience handler surfaces an
+    /// exhausted retry budget as <see cref="ExecutionRejectedException"/> (timeout, open
+    /// circuit, rate limiter), and the socket layer as <see cref="HttpRequestException"/> or
+    /// <see cref="IOException"/>; none of them is a <see cref="GitHubQueryException"/>, so before
+    /// this translation one PR's timeout escaped the per-PR handler and failed the whole report,
+    /// and readiness kept reporting GitHub reachable through a network outage.
+    /// Cancellation is a failure only when the caller's token did not request it: a client that
+    /// disconnects must not mark GitHub unhealthy.
+    /// </summary>
+    private static bool IsTransportFailure(Exception exception, CancellationToken cancellationToken) =>
+        exception switch
+        {
+            HttpRequestException or IOException or ExecutionRejectedException => true,
+            OperationCanceledException => !cancellationToken.IsCancellationRequested,
+            _ => false,
+        };
+
+    /// <summary>
+    /// Records the failure and wraps it, so every upstream failure reaches callers as the one
+    /// exception type they handle, with the original kept as the inner exception for the log.
+    /// </summary>
+    private GitHubQueryException TransportFailure(Exception exception)
+    {
+        _healthState.RecordFailure();
+        return new GitHubQueryException($"GitHub GraphQL request failed ({exception.GetType().Name}).", exception);
     }
 
     private static string Truncate(string value, int maxLength) =>
@@ -440,7 +514,7 @@ public sealed class GitHubGraphQlClient : IGitHubGraphQlClient
 
     private sealed record StatusCheckRollup(StatusCheckContextConnection? Contexts);
 
-    private sealed record StatusCheckContextConnection(IReadOnlyList<StatusCheckNode?> Nodes);
+    private sealed record StatusCheckContextConnection(PageInfo? PageInfo, IReadOnlyList<StatusCheckNode?> Nodes);
 
     private sealed record StatusCheckNode(
         [property: JsonPropertyName("__typename")] string TypeName,
