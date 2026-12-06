@@ -4,6 +4,7 @@ FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:2794448a07118a6eaf00f29ab5d2bf4492
 WORKDIR /src
 
 COPY Directory.Build.props ./
+COPY Directory.Packages.props ./
 COPY global.json ./
 COPY src/GhPrApi/GhPrApi.csproj src/GhPrApi/
 COPY src/GhPrApi/packages.lock.json src/GhPrApi/

@@ -82,11 +82,15 @@ jobs:
       - name: Check formatting
         run: dotnet format --verify-no-changes --no-restore
 
+      # dotnet test runs in Microsoft.Testing.Platform mode (global.json), so
+      # coverage comes from the coverlet.MTP extension, not a VSTest collector.
+      # It names the report with a timestamp, hence the glob in the upload.
       - name: Test
         id: test
         run: |
           dotnet test --configuration Release --no-build \
-            --collect:"XPlat Code Coverage" --results-directory ./TestResults
+            --coverlet --coverlet-output-format cobertura \
+            --results-directory ./TestResults
 
       # Only when the tests actually ran: upload on pass or fail (coverage of a
       # failing run is still useful), but stay skipped if an earlier step
@@ -97,7 +101,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: coverage
-          path: TestResults/**/coverage.cobertura.xml
+          path: TestResults/**/coverage.cobertura.*.xml
           if-no-files-found: error
 
   # Unit tests run the app on the runner's .NET, never on the image's, so they
