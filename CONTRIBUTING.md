@@ -58,8 +58,13 @@ of hanging it.
 
 ## Dependencies
 
+Package versions are managed centrally: projects name their packages, and the
+versions live in `Directory.Packages.props` (the app's) and
+`tests/Directory.Packages.props` (test-only, imports the root one).
+
 Restore runs in locked mode, and only `src/GhPrApi` has a lockfile
-(`Directory.Build.props` records why). After changing a `PackageReference` in
+(`Directory.Build.props` records why). After changing a version in the root
+`Directory.Packages.props` or a `PackageReference` in
 `src/GhPrApi/GhPrApi.csproj`, regenerate the lockfile and commit it with the
 change:
 
@@ -99,8 +104,6 @@ updates of the packages among them:
   serviced ones; a higher `Microsoft.AspNetCore.*` major targets the next
   framework. `Microsoft.Data.Sqlite` is not bound: it depends only on
   SQLitePCLRaw.
-- `Microsoft.OpenApi` stays on 2.x while `Microsoft.AspNetCore.OpenApi` is 10.x.
-  The comment in `GhPrApi.csproj` has the details.
 - `src/GhPrApi/OpenApi/TextResponseBodies.cs` exists only because
   `Microsoft.AspNetCore.OpenApi` 10.x documents one `Produces` declaration per
   status code. The 11.x package documents them all, so replace the transformer

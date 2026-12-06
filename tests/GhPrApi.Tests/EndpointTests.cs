@@ -142,10 +142,9 @@ public sealed class EndpointTests : IDisposable
     [Fact]
     public async Task OpenApi_document_generates_and_describes_every_route()
     {
-        // Microsoft.AspNetCore.OpenApi declares only Microsoft.OpenApi >= 2.0.0, so the
-        // explicit reference that dodges GHSA-v5pm-xwqc-g5wc can drag the runtime across a
-        // major version, and the app itself rolls forward onto newer runtimes, whose ApiExplorer
-        // the 10.x generator reads. Document generation is where both surface, and it is the one
+        // The app rolls forward onto newer runtimes, whose ApiExplorer the 10.x generator reads,
+        // and Microsoft.OpenApi arrives transitively, at the version Microsoft.AspNetCore.OpenApi
+        // asks for. Document generation is where a mismatch in either surfaces, and it is the one
         // documented endpoint no other test touches.
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
